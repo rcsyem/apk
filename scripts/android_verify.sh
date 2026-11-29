@@ -20,7 +20,12 @@ step() { # step "name" cmd...
   say "== [$n] $name"
   if "$@" >"$log" 2>&1; then say "PASS [$n] $name"
   else
-    say "FAIL [$n] $name   (log: $log)"; echo "---- last 25 lines ----" | tee -a "$SUMMARY"; tail -n 25 "$log" | tee -a "$SUMMARY"; echo "-----------------------" | tee -a "$SUMMARY"
+    say "FAIL [$n] $name   (log: $log)"
+    echo "---- failure excerpt ----" | tee -a "$SUMMARY"
+    grep -E -C 3 '(FAIL|❌|Expected:|Actual:|══╡|Test failed)' "$log" | head -n 80 | tee -a "$SUMMARY" || true
+    echo "---- last 25 lines ----" | tee -a "$SUMMARY"
+    tail -n 25 "$log" | tee -a "$SUMMARY"
+    echo "-----------------------" | tee -a "$SUMMARY"
     fails=$((fails+1)); failed_stages+=("[$n] $name")
   fi
 }

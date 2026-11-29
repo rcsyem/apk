@@ -362,7 +362,9 @@ void main() {
       env.engine.script = ['جزء1 ', 'جزء2 ', 'جزء3 '];
       env.engine.pieceDelay = const Duration(milliseconds: 15);
       final f = env.chat.send('سؤال في الخلفية');
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      while (!env.chat.generating) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
       await env.chat.onLifecycleState(AppLifecycleState.paused);
       expect(env.chat.generating, isTrue);
       expect(env.engine.log.contains('stop'), isFalse);
@@ -387,7 +389,9 @@ void main() {
       env.engine.script = ['نص1 ', 'نص2 ', 'نص3 '];
       env.engine.pieceDelay = const Duration(milliseconds: 15);
       final f = env.chat.send('سؤال مع عودة للواجهة');
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      while (!env.chat.generating) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
       await env.chat.onLifecycleState(AppLifecycleState.paused);
       await env.chat.onLifecycleState(AppLifecycleState.resumed);
 
@@ -398,10 +402,13 @@ void main() {
 
     test('14. دورة الحياة detached أثناء التوليد تنفذ إيقافاً طارئاً وتحفظ النص الجزئي كـ interrupted وتفرغ النموذج', () async {
       await env.models.ensureLoaded();
-      env.engine.script = List.generate(40, (i) => 'حرف ');
+      env.engine.script = List.generate(40, (i) => 'ح ');
       env.engine.pieceDelay = const Duration(milliseconds: 15);
       final f = env.chat.send('سؤال قبل الإغلاق');
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      while (!env.chat.generating) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       await env.chat.onLifecycleState(AppLifecycleState.detached);
       await f;
 
@@ -416,10 +423,13 @@ void main() {
 
     test('15. تزامن trimMemory(80) مع paused لا يسبب تعارضاً أو تكراراً', () async {
       await env.models.ensureLoaded();
-      env.engine.script = List.generate(40, (i) => 'كلمة ');
+      env.engine.script = List.generate(40, (i) => 'ك ');
       env.engine.pieceDelay = const Duration(milliseconds: 15);
       final f = env.chat.send('سؤال تحت ضغط الذاكرة والتوقف');
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      while (!env.chat.generating) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       await Future.wait([
         env.chat.onTrimMemory(80),
         env.chat.onLifecycleState(AppLifecycleState.paused),
@@ -434,6 +444,9 @@ void main() {
       env.engine.script = List.generate(50, (i) => 'ن ');
       env.engine.pieceDelay = const Duration(milliseconds: 10);
       final f = env.chat.send('طلب للتكرار');
+      while (!env.chat.generating) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
       await Future<void>.delayed(const Duration(milliseconds: 20));
       await Future.wait([
         env.chat.stop(),
@@ -453,8 +466,9 @@ void main() {
     test('17. أثناء حالة تفريغ النموذج unloading تكون canSend معطلة', () async {
       await env.models.ensureLoaded();
       expect(env.chat.canSend, isTrue);
-      env.engine.unloadDelay = const Duration(milliseconds: 30);
+      env.engine.unloadDelay = const Duration(milliseconds: 40);
       final u = env.models.unload();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
       expect(env.chat.canSend, isFalse);
       expect(env.chat.state, ChatUiState.loading);
       await u;
