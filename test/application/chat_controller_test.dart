@@ -309,7 +309,7 @@ void main() {
 
     test('9. استعادة رسالة generating سابقة في SQLite كـ interrupted وبدء طلب جديد دون التأثير عليها', () async {
       await env.models.ensureLoaded();
-      final c = env.chat.current!;
+      final c = await env.chatRepo.createConversation();
 
       final m = await env.chatRepo.addMessage(
         conversationId: c.id,
