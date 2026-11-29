@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_ai_assistant/application/chat_controller.dart';
 import 'package:local_ai_assistant/data/models.dart';
@@ -341,5 +342,121 @@ void main() {
       expect(env.chat.messages[2].role, MessageRole.assistant);
       expect(env.chat.messages[2].content, 'رد جديد');
       expect(env.chat.messages[2].status, MessageStatus.complete);
+    });
+
+    test('10. دورة الحياة inactive لا توقف التوليد ولا تفرغ النموذج', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['كلمة1 ', 'كلمة2 ', 'كلمة3 '];
+      env.engine.pieceDelay = const Duration(milliseconds: 15);
+      final f = env.chat.send('سؤال');
+      await env.chat.onLifecycleState(AppLifecycleState.inactive);
+      await f;
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+      expect(env.chat.messages.last.content, 'كلمة1 كلمة2 كلمة3 ');
+      expect(env.models.loadedId, isNotNull);
+      expect(env.engine.log.contains('stop'), isFalse);
+    });
+
+    test('11. دورة الحياة paused أثناء التوليد لا توقف التوليد وتفرغ النموذج بعد اكتماله', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['جزء1 ', 'جزء2 ', 'جزء3 '];
+      env.engine.pieceDelay = const Duration(milliseconds: 15);
+      final f = env.chat.send('سؤال في الخلفية');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await env.chat.onLifecycleState(AppLifecycleState.paused);
+      expect(env.chat.generating, isTrue);
+      expect(env.engine.log.contains('stop'), isFalse);
+
+      await f;
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+      expect(env.chat.messages.last.content, 'جزء1 جزء2 جزء3 ');
+      expect(env.models.loadedId, isNull);
+      expect(env.engine.log.contains('unload'), isTrue);
+    });
+
+    test('12. دورة الحياة paused أثناء الخمول تفرغ النموذج فوراً', () async {
+      await env.models.ensureLoaded();
+      expect(env.models.loadedId, isNotNull);
+      await env.chat.onLifecycleState(AppLifecycleState.paused);
+      expect(env.models.loadedId, isNull);
+      expect(env.engine.log.contains('unload'), isTrue);
+    });
+
+    test('13. دورة الحياة paused ثم resumed قبل اكتمال التوليد تلغي تفريغ النموذج', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['نص1 ', 'نص2 ', 'نص3 '];
+      env.engine.pieceDelay = const Duration(milliseconds: 15);
+      final f = env.chat.send('سؤال مع عودة للواجهة');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await env.chat.onLifecycleState(AppLifecycleState.paused);
+      await env.chat.onLifecycleState(AppLifecycleState.resumed);
+
+      await f;
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+      expect(env.models.loadedId, isNotNull);
+    });
+
+    test('14. دورة الحياة detached أثناء التوليد تنفذ إيقافاً طارئاً وتحفظ النص الجزئي كـ interrupted وتفرغ النموذج', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['أ ', 'ب ', 'ج ', 'د '];
+      env.engine.pieceDelay = const Duration(milliseconds: 20);
+      final f = env.chat.send('سؤال قبل الإغلاق');
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await env.chat.onLifecycleState(AppLifecycleState.detached);
+      await f;
+
+      expect(env.chat.messages.last.status, MessageStatus.interrupted);
+      expect(env.chat.messages.last.content.isNotEmpty, isTrue);
+      expect(env.models.loadedId, isNull);
+      final stopIdx = env.engine.log.lastIndexOf('stop');
+      final unloadIdx = env.engine.log.lastIndexOf('unload');
+      expect(stopIdx >= 0, isTrue);
+      expect(unloadIdx > stopIdx, isTrue);
+    });
+
+    test('15. تزامن trimMemory(80) مع paused لا يسبب تعارضاً أو تكراراً', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['كلمة ', 'تلو ', 'أخرى '];
+      env.engine.pieceDelay = const Duration(milliseconds: 20);
+      final f = env.chat.send('سؤال تحت ضغط الذاكرة والتوقف');
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await Future.wait([
+        env.chat.onTrimMemory(80),
+        env.chat.onLifecycleState(AppLifecycleState.paused),
+      ]);
+      await f;
+      expect(env.chat.messages.last.status, MessageStatus.interrupted);
+      expect(env.models.loadedId, isNull);
+    });
+
+    test('16. تكرار استدعاء stop() عدة مرات لا يسبب خطأ ولا يؤثر على الطلب التالي', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = List.generate(50, (i) => 'ن ');
+      env.engine.pieceDelay = const Duration(milliseconds: 10);
+      final f = env.chat.send('طلب للتكرار');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await Future.wait([
+        env.chat.stop(),
+        env.chat.stop(),
+        env.chat.stop(),
+      ]);
+      await f;
+      expect(env.chat.messages.last.status, MessageStatus.interrupted);
+
+      env.engine.script = ['رد سليم'];
+      env.engine.pieceDelay = Duration.zero;
+      await env.chat.send('سؤال جديد بعد الإيقاف المكرر');
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+      expect(env.chat.messages.last.content, 'رد سليم');
+    });
+
+    test('17. أثناء حالة تفريغ النموذج unloading تكون canSend معطلة', () async {
+      await env.models.ensureLoaded();
+      expect(env.chat.canSend, isTrue);
+      env.engine.loadDelay = const Duration(milliseconds: 20);
+      final u = env.models.unload();
+      expect(env.chat.canSend, isFalse);
+      expect(env.chat.state, ChatUiState.loading);
+      await u;
     });
 }

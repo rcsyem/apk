@@ -26,6 +26,7 @@ class FfiInferenceEngine implements InferenceEngine {
   Completer<void> _exited = Completer<void>()..complete();
   bool _shuttingDown = false;
   Future<void>? _loading;
+  Future<void>? _unloading;
   Stopwatch? _genWatch;
   int _firstPieceMs = -1;
 
@@ -229,7 +230,7 @@ class FfiInferenceEngine implements InferenceEngine {
 
   @override
   Future<int> countPromptTokens(List<ChatTurn> turns) async {
-    if (_state != EngineState.ready && _state != EngineState.generating) {
+    if ((_state != EngineState.ready && _state != EngineState.generating) || _unloading != null) {
       throw EngineException(EngineErrorCode.notReady);
     }
     final rep = await _request('count', [
@@ -243,7 +244,7 @@ class FfiInferenceEngine implements InferenceEngine {
   @override
   Stream<String> generate(List<ChatTurn> turns, GenerationParams params) {
     final to = _toWorker;
-    if (_state != EngineState.ready || to == null) {
+    if (_state != EngineState.ready || to == null || _unloading != null) {
       return Stream<String>.error(EngineException(EngineErrorCode.notReady));
     }
     final id = _nextId++;
@@ -274,8 +275,18 @@ class FfiInferenceEngine implements InferenceEngine {
   }
 
   /// Completes normally even if the worker died meanwhile (state then is [EngineState.error]).
+  /// Deduplicates concurrent unloads.
   @override
-  Future<void> unload() async {
+  Future<void> unload() {
+    if (_unloading != null) return _unloading!;
+    final f = _doUnload();
+    _unloading = f;
+    return f.whenComplete(() {
+      if (identical(_unloading, f)) _unloading = null;
+    });
+  }
+
+  Future<void> _doUnload() async {
     final inFlight = _loading;
     if (inFlight != null) {
       try {

@@ -135,4 +135,24 @@ void main() {
     expect(e.state, EngineState.idle);
     await e.dispose().timeout(_t);
   });
+
+  test('unload while another unload is in flight is deduplicated and safe', () async {
+    final e = FfiInferenceEngine(workerEntry: _entryScripted);
+    await e.loadModel(_req).timeout(_t);
+    final u1 = e.unload();
+    final u2 = e.unload();
+    await Future.wait([u1, u2]).timeout(_t);
+    expect(e.state, EngineState.idle);
+    await e.dispose().timeout(_t);
+  });
+
+  test('generate while unloading is rejected with notReady', () async {
+    final e = FfiInferenceEngine(workerEntry: _entryScripted);
+    await e.loadModel(_req).timeout(_t);
+    final unloading = e.unload();
+    expect(e.generate(_turns, const GenerationParams()), emitsError(isA<EngineException>()));
+    await unloading.timeout(_t);
+    expect(e.state, EngineState.idle);
+    await e.dispose().timeout(_t);
+  });
 }

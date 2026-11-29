@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter/foundation.dart';
 import '../data/chat_repository.dart';
 import '../data/models.dart';
@@ -48,6 +49,12 @@ class ChatController extends ChangeNotifier {
   bool _disposed = false;
   Future<void>? _generationDone;
 
+  bool _isPaused = false;
+  AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
+
+  AppLifecycleState get lifecycleState => _lifecycleState;
+  bool get isPaused => _isPaused;
+
   bool get generating => _generating;
 
   @visibleForTesting
@@ -59,7 +66,7 @@ class ChatController extends ChangeNotifier {
 
   ChatUiState get state {
     if (_generating) return ChatUiState.generating;
-    if (_models.loading) return ChatUiState.loading;
+    if (_models.loading || _models.state == ModelLifecycleState.unloading) return ChatUiState.loading;
     if (_models.active == null) return ChatUiState.noModel;
     if (notice != null && _lastFailed) return ChatUiState.error;
     return ChatUiState.ready;
@@ -288,6 +295,10 @@ class ChatController extends ChangeNotifier {
       _sending = false;
       if (!finished.isCompleted) finished.complete();
       notifyListeners();
+
+      if (_isPaused) {
+        await _models.unload();
+      }
     }
   }
 
@@ -296,18 +307,56 @@ class ChatController extends ChangeNotifier {
     await _engine.stop();
   }
 
-  /// Android moved us to the background: stop safely, persist, then release the model.
-  Future<void> onBackground() async {
-    if (_generating) {
-      await stop();
-      if (_generationDone != null) {
-        await _generationDone;
-      }
+  /// Dispatched when Flutter's AppLifecycleState changes.
+  /// Policies:
+  /// 1. inactive: do not stop generation, do not unload model.
+  /// 2. paused:
+  ///    - if generating: do NOT stop generation automatically; allow it to finish and persist.
+  ///      Once finished (in send()'s finally), it unloads if still paused.
+  ///    - if not generating: unload model immediately to free memory.
+  /// 3. detached:
+  ///    - emergency stop if generating, wait for persistence, then unload model.
+  /// 4. resumed:
+  ///    - reset _isPaused to false.
+  Future<void> onLifecycleState(AppLifecycleState state) async {
+    _lifecycleState = state;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        _isPaused = false;
+        break;
+      case AppLifecycleState.inactive:
+        // Policy: Do not stop generation, do not unload model.
+        break;
+      case AppLifecycleState.hidden:
+        // Policy: Intermediate state; do not stop generation.
+        break;
+      case AppLifecycleState.paused:
+        _isPaused = true;
+        if (!_generating) {
+          await _models.unload();
+        }
+        break;
+      case AppLifecycleState.detached:
+        _isPaused = true;
+        if (_generating) {
+          await stop();
+          if (_generationDone != null) {
+            await _generationDone;
+          }
+        }
+        await _models.unload();
+        break;
     }
-    await _models.unload();
   }
 
+  /// Backward-compatible background / detached handler.
+  Future<void> onBackground() => onLifecycleState(AppLifecycleState.detached);
+
   /// Memory pressure notifications from Android.
+  /// Policies:
+  /// - Operational levels (5, 10, 15, 20): do NOT stop generation.
+  /// - Level 60+ when idle: unload model to free memory.
+  /// - Level 80 (TRIM_MEMORY_COMPLETE) during generation: emergency stop, await persist, then unload.
   Future<void> onTrimMemory(int level) async {
     if (level >= 80) {
       if (_generating) {

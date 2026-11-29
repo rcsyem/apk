@@ -74,6 +74,8 @@ class _Worker {
   void Function() closePort = () {};
   Pointer<Void> _engine = nullptr;
   bool _generating = false;
+  bool _unloading = false;
+  Completer<void>? _unloadCompleter;
   int _activeGen = 0;
   int _cap = 4096;
   late Pointer<Uint8> _buf = calloc<Uint8>(_cap);
@@ -232,17 +234,27 @@ class _Worker {
 
   /// Stops any generation, waits until the polling loop has left the engine, then
   /// frees it (lai_free joins the native thread and releases context + model).
+  /// Safe against concurrent unloads (deduplicated; engine pointer cleared immediately).
   Future<void> _unload() async {
-    final eng = _engine;
-    if (eng == nullptr) return;
-    _b.stop(eng);
-    while (_generating) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+    if (_engine == nullptr) return;
+    if (_unloading) {
+      await _unloadCompleter?.future;
+      return;
     }
+    _unloading = true;
+    _unloadCompleter = Completer<void>();
+    final eng = _engine;
+    _engine = nullptr;
     try {
+      _b.stop(eng);
+      while (_generating) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
       _b.free(eng);
     } finally {
-      _engine = nullptr;
+      _unloading = false;
+      _unloadCompleter?.complete();
+      _unloadCompleter = null;
     }
   }
 

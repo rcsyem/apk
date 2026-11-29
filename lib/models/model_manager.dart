@@ -301,6 +301,14 @@ class ModelManager extends ChangeNotifier {
   }
 
   Future<void> _unloadLocked({bool preserveState = false}) async {
+    if (loadedId == null && engine.state == EngineState.idle) {
+      if (!preserveState) {
+        _state = active == null ? ModelLifecycleState.noModel : ModelLifecycleState.downloaded;
+      }
+      return;
+    }
+    _state = ModelLifecycleState.unloading;
+    notifyListeners();
     await engine.stop();
     await engine.unload(); // completes only after native memory is released
     loadedId = null;

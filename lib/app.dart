@@ -39,9 +39,7 @@ class _LocalAiAppState extends State<LocalAiApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
-      context.read<ChatController>().onBackground();
-    }
+    context.read<ChatController>().onLifecycleState(state);
   }
 
   @override
