@@ -37,6 +37,7 @@ class FakeEngine implements InferenceEngine {
   List<String> script = ['مرحبا', ' بك'];
   Duration pieceDelay = Duration.zero;
   Duration loadDelay = Duration.zero;
+  Duration unloadDelay = Duration.zero;
   Object? failLoadWith;
   bool throwAfterFirstPiece = false;
   List<ChatTurn> lastTurns = const [];
@@ -106,6 +107,7 @@ class FakeEngine implements InferenceEngine {
   Future<void> unload() async {
     log.add('unload');
     _set(EngineState.unloading);
+    if (unloadDelay > Duration.zero) await Future<void>.delayed(unloadDelay);
     _set(EngineState.idle);
   }
 }
