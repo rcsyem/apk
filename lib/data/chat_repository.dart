@@ -39,6 +39,26 @@ class ChatRepository {
           .map(ChatMessage.fromMap)
           .toList();
 
+  /// Recovers any dangling messages stuck with status [MessageStatus.generating]
+  /// (e.g. if the app was killed or closed unexpectedly during generation).
+  /// Updates their status in SQLite to [MessageStatus.interrupted] while preserving
+  /// their exact partial content. Safe and idempotent to call repeatedly.
+  Future<int> recoverDanglingMessages({int? conversationId}) async {
+    final where = conversationId == null
+        ? 'status = ?'
+        : 'status = ? AND conversation_id = ?';
+    final whereArgs = conversationId == null
+        ? [MessageStatus.generating.name]
+        : [MessageStatus.generating.name, conversationId];
+
+    return await _db.update(
+      'messages',
+      {'status': MessageStatus.interrupted.name},
+      where: where,
+      whereArgs: whereArgs,
+    );
+  }
+
   Future<ChatMessage> addMessage({
     required int conversationId,
     required MessageRole role,

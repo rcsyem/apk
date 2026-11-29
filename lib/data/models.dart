@@ -2,7 +2,7 @@ enum MessageRole { user, assistant }
 
 /// complete: finished; interrupted: user stop / app backgrounded;
 /// failed: engine error. Partial text is never discarded.
-enum MessageStatus { complete, interrupted, failed }
+enum MessageStatus { complete, interrupted, failed, generating }
 
 class Conversation {
   const Conversation({

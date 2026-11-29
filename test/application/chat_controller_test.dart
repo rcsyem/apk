@@ -213,4 +213,133 @@ void main() {
       expect(env.chat.notice, contains('السياق'));
     });
   });
+
+    test('1. توليد رد متعدد الرموز يبث بنجاح ويأخذ حالة complete', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['مرحباً ', 'بك ', 'في ', 'بسيط'];
+      await env.chat.send('سؤال');
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+      expect(env.chat.messages.last.content, 'مرحباً بك في بسيط');
+    });
+
+    test('2. ظهور حالة generating أثناء البث واختفاؤها بعد الاكتمال', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['رمز 1 ', 'رمز 2 ', 'رمز 3 '];
+      env.engine.pieceDelay = const Duration(milliseconds: 10);
+      final f = env.chat.send('سؤال');
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      expect(env.chat.generating, isTrue);
+      expect(env.chat.messages.last.status, MessageStatus.generating);
+      await f;
+      expect(env.chat.generating, isFalse);
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+    });
+
+    test('3. اكتمال الرد طبيعياً دون ظهور حالة الإيقاف', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['إجابة كاملة دون توقف'];
+      await env.chat.send('سؤال مباشر');
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+      expect(env.chat.messages.last.status == MessageStatus.interrupted, isFalse);
+    });
+
+    test('4. الإيقاف اليدوي يحفظ النص الجزئي ويأخذ حالة interrupted', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['كلمة1 ', 'كلمة2 ', 'كلمة3 ', 'كلمة4 '];
+      env.engine.pieceDelay = const Duration(milliseconds: 20);
+      final f = env.chat.send('سؤال');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await env.chat.stop();
+      await f;
+      expect(env.chat.messages.last.status, MessageStatus.interrupted);
+      expect(env.chat.messages.last.content.isNotEmpty, isTrue);
+    });
+
+    test('5. تنفيذ عدة طلبات متتالية دون بقاء حالة الإيقاف من الطلب السابق', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = List.generate(100, (i) => 'أول ');
+      env.engine.pieceDelay = const Duration(milliseconds: 10);
+      final f1 = env.chat.send('الطلب الأول');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await env.chat.stop();
+      await f1;
+      expect(env.chat.messages.last.status, MessageStatus.interrupted);
+
+      env.engine.script = ['رد ', 'الطلب ', 'الثاني'];
+      env.engine.pieceDelay = Duration.zero;
+      await env.chat.send('الطلب الثاني');
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+      expect(env.chat.messages.last.content, 'رد الطلب الثاني');
+    });
+
+    test('6. إشعار ضغط الذاكرة التشغيلي (15) أثناء التوليد لا يقطع التوليد', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['كلمة1 ', 'كلمة2 ', 'كلمة3 '];
+      env.engine.pieceDelay = const Duration(milliseconds: 15);
+      final f = env.chat.send('سؤال');
+      await env.chat.onTrimMemory(15);
+      await f;
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+      expect(env.chat.messages.last.content, 'كلمة1 كلمة2 كلمة3 ');
+    });
+
+    test('7. إشعار ضغط الذاكرة الطارئ (80) أثناء التوليد يوقف التوليد بأمان ويفرغ النموذج', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = ['أ ', 'ب ', 'ج ', 'د '];
+      env.engine.pieceDelay = const Duration(milliseconds: 20);
+      final f = env.chat.send('سؤال');
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await env.chat.onTrimMemory(80);
+      await f;
+      expect(env.chat.messages.last.status, MessageStatus.interrupted);
+      expect(env.models.loadedId, isNull);
+    });
+
+    test('8. إشعارات ضغط الذاكرة أثناء الخمول تفرغ النموذج عند المستويات العالية', () async {
+      await env.models.ensureLoaded();
+      expect(env.models.loadedId, 'm1');
+
+      await env.chat.onTrimMemory(15);
+      expect(env.models.loadedId, 'm1');
+
+      await env.chat.onTrimMemory(60);
+      expect(env.models.loadedId, isNull);
+    });
+
+
+    test('9. استعادة رسالة generating سابقة في SQLite كـ interrupted وبدء طلب جديد دون التأثير عليها', () async {
+      await env.models.ensureLoaded();
+      final c = env.chat.current!;
+
+      final m = await env.chatRepo.addMessage(
+        conversationId: c.id,
+        role: MessageRole.assistant,
+        content: '',
+        status: MessageStatus.generating,
+      );
+      await env.chatRepo.updateMessage(m.id,
+          content: 'نص جزئي سابق مقطوع', status: MessageStatus.generating);
+
+      await env.chat.open(c);
+
+      expect(env.chat.messages.length, 1);
+      expect(env.chat.messages.first.id, m.id);
+      expect(env.chat.messages.first.content, 'نص جزئي سابق مقطوع');
+      expect(env.chat.messages.first.status, MessageStatus.interrupted);
+
+      env.engine.script = ['رد ', 'جديد'];
+      await env.chat.send('سؤال جديد بعد الاستعادة');
+
+      expect(env.chat.messages.length, 3);
+      expect(env.chat.messages[0].id, m.id);
+      expect(env.chat.messages[0].content, 'نص جزئي سابق مقطوع');
+      expect(env.chat.messages[0].status, MessageStatus.interrupted);
+
+      expect(env.chat.messages[1].role, MessageRole.user);
+      expect(env.chat.messages[1].content, 'سؤال جديد بعد الاستعادة');
+
+      expect(env.chat.messages[2].role, MessageRole.assistant);
+      expect(env.chat.messages[2].content, 'رد جديد');
+      expect(env.chat.messages[2].status, MessageStatus.complete);
+    });
 }

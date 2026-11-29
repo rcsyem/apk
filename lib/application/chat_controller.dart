@@ -69,6 +69,7 @@ class ChatController extends ChangeNotifier {
 
   Future<void> init() async {
     _models.addListener(_onModelsChanged);
+    await _repo.recoverDanglingMessages();
     conversations = await _repo.listConversations();
     if (conversations.isNotEmpty) await open(conversations.first);
     notifyListeners();
@@ -95,6 +96,7 @@ class ChatController extends ChangeNotifier {
   Future<void> open(Conversation c) async {
     if (_generating) return; // do not switch conversations mid-generation
     current = c;
+    await _repo.recoverDanglingMessages(conversationId: c.id);
     messages = await _repo.messages(c.id);
     notice = null;
     _lastFailed = false;
@@ -139,9 +141,14 @@ class ChatController extends ChangeNotifier {
     return true;
   }
 
-  void _replace(int id, String content) {
+  void _replace(int id, String content, {MessageStatus? status}) {
     final i = messages.indexWhere((m) => m.id == id);
-    if (i >= 0) messages[i] = messages[i].copyWith(content: content);
+    if (i >= 0) {
+      messages[i] = messages[i].copyWith(
+        content: content,
+        status: status ?? messages[i].status,
+      );
+    }
   }
 
   static String generateTitle(String text) {
@@ -211,7 +218,7 @@ class ChatController extends ChangeNotifier {
         conversationId: c.id,
         role: MessageRole.assistant,
         content: '',
-        status: MessageStatus.interrupted);
+        status: MessageStatus.generating);
 
     conversations = await _repo.listConversations();
     current = conversations.firstWhere((x) => x.id == c.id, orElse: () => c);
@@ -245,7 +252,7 @@ class ChatController extends ChangeNotifier {
         final now = DateTime.now();
         if (now.difference(lastWrite) >= _persistEvery) {
           lastWrite = now;
-          await _repo.updateMessage(placeholder.id, content: content, status: MessageStatus.interrupted);
+          await _repo.updateMessage(placeholder.id, content: content, status: MessageStatus.generating);
         }
         notifyListeners();
       }
@@ -293,8 +300,27 @@ class ChatController extends ChangeNotifier {
   Future<void> onBackground() async {
     if (_generating) {
       await stop();
-      await _generationDone;
+      if (_generationDone != null) {
+        await _generationDone;
+      }
     }
     await _models.unload();
+  }
+
+  /// Memory pressure notifications from Android.
+  Future<void> onTrimMemory(int level) async {
+    if (level >= 80) {
+      if (_generating) {
+        await stop();
+        if (_generationDone != null) {
+          await _generationDone;
+        }
+      }
+      await _models.unload();
+      return;
+    }
+    if (level >= 60 && !_generating) {
+      await _models.unload();
+    }
   }
 }

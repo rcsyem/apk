@@ -62,4 +62,42 @@ void main() {
     await repo.setSetting('ctx', '4096');
     expect(await repo.getSetting('ctx'), '4096');
   });
+
+  test('dangling generating message is recovered to interrupted in SQLite preserving content', () async {
+    final c = await repo.createConversation();
+    final m = await repo.addMessage(
+        conversationId: c.id,
+        role: MessageRole.assistant,
+        content: '',
+        status: MessageStatus.generating);
+    await repo.updateMessage(m.id,
+        content: 'نص جزئي لم يكتمل', status: MessageStatus.generating);
+
+    // Verify raw status in SQLite is generating prior to recovery
+    final rawBefore = (await db.db.query('messages', where: 'id = ?', whereArgs: [m.id])).first;
+    expect(rawBefore['status'], 'generating');
+    expect(rawBefore['content'], 'نص جزئي لم يكتمل');
+
+    // Run explicit SQLite recovery
+    final updatedCount = await repo.recoverDanglingMessages(conversationId: c.id);
+    expect(updatedCount, 1);
+
+    // Verify raw status in SQLite is now interrupted
+    final rawAfter = (await db.db.query('messages', where: 'id = ?', whereArgs: [m.id])).first;
+    expect(rawAfter['status'], 'interrupted');
+    expect(rawAfter['content'], 'نص جزئي لم يكتمل');
+
+    // Verify reading via messages() returns interrupted
+    final r = (await repo.messages(c.id)).single;
+    expect(r.content, 'نص جزئي لم يكتمل');
+    expect(r.status, MessageStatus.interrupted);
+
+    // Idempotent: running recovery again affects 0 rows and leaves data unchanged
+    final repeatCount = await repo.recoverDanglingMessages(conversationId: c.id);
+    expect(repeatCount, 0);
+
+    final rawRepeat = (await db.db.query('messages', where: 'id = ?', whereArgs: [m.id])).first;
+    expect(rawRepeat['status'], 'interrupted');
+    expect(rawRepeat['content'], 'نص جزئي لم يكتمل');
+  });
 }

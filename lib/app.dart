@@ -26,9 +26,7 @@ class _LocalAiAppState extends State<LocalAiApp> with WidgetsBindingObserver {
     final native = context.read<NativeInfo>();
     final chat = context.read<ChatController>();
     _trimSub = native.trimMemoryLevels.listen((level) {
-      if (level >= kTrimRunningCritical) {
-        chat.onBackground();
-      }
+      chat.onTrimMemory(level);
     });
   }
 

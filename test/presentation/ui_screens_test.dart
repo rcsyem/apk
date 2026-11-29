@@ -260,4 +260,21 @@ void main() {
       expect(env.chat.notice, isNull);
     });
   });
+
+    test('حالة generating لا تُظهر إشارة الإيقاف في شاشة المحادثة', () async {
+      await env.models.ensureLoaded();
+      env.engine.script = List.generate(30, (i) => 'كلمة ');
+      env.engine.pieceDelay = const Duration(milliseconds: 15);
+      final f = env.chat.send('سؤال مباشر');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      expect(env.chat.generating, isTrue);
+      expect(env.chat.messages.last.status, MessageStatus.generating);
+      expect(
+          env.chat.messages.last.status == MessageStatus.interrupted, isFalse);
+
+      await f;
+      expect(env.chat.messages.last.status, MessageStatus.complete);
+    });
+
 }
