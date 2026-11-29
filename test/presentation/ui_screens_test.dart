@@ -259,7 +259,6 @@ void main() {
       env.chat.notice = null;
       expect(env.chat.notice, isNull);
     });
-  });
 
     test('حالة generating لا تُظهر إشارة الإيقاف في شاشة المحادثة', () async {
       await env.models.ensureLoaded();
@@ -276,5 +275,5 @@ void main() {
       await f;
       expect(env.chat.messages.last.status, MessageStatus.complete);
     });
-
+  });
 }
