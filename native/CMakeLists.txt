@@ -5,6 +5,13 @@ project(lai_bridge LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Enforce Release optimization (-O3 -DNDEBUG) for machine learning kernels even
+# when the host application or Gradle builds in Debug mode.
+# Without optimizations (-O0), tensor/matrix math in ggml runs 50x-100x slower.
+if(NOT CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Force Release build type for ML kernels" FORCE)
+endif()
+
 set(LLAMA_DIR "${CMAKE_CURRENT_LIST_DIR}/../third_party/llama.cpp" CACHE PATH "llama.cpp checkout")
 if(NOT EXISTS "${LLAMA_DIR}/CMakeLists.txt")
   message(FATAL_ERROR "llama.cpp not found at ${LLAMA_DIR}. See third_party/README.md")

@@ -20,7 +20,12 @@ android {
         versionName = "0.4.10"
         ndk { abiFilters += listOf("arm64-v8a") }   // ARM64 only
         externalNativeBuild {
-            cmake { arguments += listOf("-DANDROID_STL=c++_shared") }  // baseline arm64-v8a; no -march override
+            cmake {
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DCMAKE_BUILD_TYPE=Release"
+                )
+            }
         }
     }
     externalNativeBuild { cmake { path = file("../../native/CMakeLists.txt"); version = "3.22.1" } }

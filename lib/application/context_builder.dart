@@ -21,6 +21,9 @@ class ContextBuilder {
     final n = turns.length;
     Future<bool> fits(int start) async => (await count(turns.sublist(start))) <= budgetTokens;
 
+    // Fast path: if the entire conversation already fits in budget, avoid binary search.
+    if (await fits(0)) return turns;
+
     if (!await fits(n - 1)) throw ContextTooSmallException();
     var lo = 0, hi = n - 1; // token count is monotonic in the suffix length
     while (lo < hi) {
