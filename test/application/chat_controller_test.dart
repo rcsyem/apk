@@ -286,10 +286,13 @@ void main() {
 
     test('7. إشعار ضغط الذاكرة الطارئ (80) أثناء التوليد يوقف التوليد بأمان ويفرغ النموذج', () async {
       await env.models.ensureLoaded();
-      env.engine.script = ['أ ', 'ب ', 'ج ', 'د '];
-      env.engine.pieceDelay = const Duration(milliseconds: 20);
+      env.engine.script = List.generate(40, (i) => 'أ ');
+      env.engine.pieceDelay = const Duration(milliseconds: 15);
       final f = env.chat.send('سؤال');
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      while (!env.chat.generating) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       await env.chat.onTrimMemory(80);
       await f;
       expect(env.chat.messages.last.status, MessageStatus.interrupted);
