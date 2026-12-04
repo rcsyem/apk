@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- INTERNET is used ONLY for optional model download (see SECURITY.md). -->
+    <!-- INTERNET is used ONLY for optional model download and the user-triggered
+         Basit Search request (🌐, search keywords only; see SECURITY.md). -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="بسيط"

@@ -113,4 +113,52 @@ class S {
 
   static const developerCredit =
       'تم بناء وتطوير هذا التطبيق من قبل الباحث الأمني رفيق مجلي.';
+
+  // Basit Search (On-Demand)
+  static const webSearch = 'البحث عبر الإنترنت';
+  static const webSearchToggleOn = 'البحث في ويكيبيديا العربية مفعّل لهذه الرسالة فقط';
+  static const webSearchToggleOff = 'تفعيل البحث في ويكيبيديا العربية لهذه الرسالة';
+  static const webSearchSettingTitle = 'السماح بالبحث الخارجي';
+  static const webSearchSettingDesc = 'عند الإيقاف يختفي زر 🌐 ولا يُجرى أي اتصال بحث. التوليد يبقى محلياً دائماً.';
+  static const webSearchArmedHint = '🌐 سيُبحث في ويكيبيديا العربية عن هذه الرسالة فقط';
+  static const searchAnalyzing = 'جارٍ استخراج كلمات البحث محلياً...';
+  static const searchAwaitingConfirm = 'بانتظار تأكيدك قبل إرسال كلمات البحث...';
+  static const searchAnswering = 'جارٍ صياغة الإجابة محلياً من المصادر...';
+  static const searchContextTooSmall = 'لا يتسع السياق الحالي للمقتطفات';
+  static const searchNoQuery = 'تعذّر استخراج كلمات بحث من السؤال';
+  static const searchNoticeTitle = 'قبل أول بحث خارجي';
+  static const searchNoticeBody =
+      'عند تفعيل 🌐 يستخرج النموذج المحلي كلمات بحث قصيرة من سؤالك الحالي، ثم تُرسل هذه الكلمات فقط إلى ويكيبيديا العربية. '
+      'سيصل إلى ويكيبيديا أيضاً عنوان IP الخاص بك ووقت الطلب واسم التطبيق.\n\n'
+      'لا تُرسل المحادثة أو سجلها أو ملفاتك، وتبقى صياغة الإجابة على جهازك. يمكنك إيقاف البحث الخارجي من الإعدادات.';
+  static const searchNoticeAccept = 'موافق، تابِع';
+  static const searchSensitiveTitle = 'كلمات البحث قد تكشف معلومة شخصية';
+  static const searchSensitiveBody = 'سيُرسل هذا النص إلى ويكيبيديا العربية:';
+  static const searchSendAnyway = 'إرسال';
+  static const searchKeepLocal = 'إجابة محلية فقط';
+  static const sources = 'المصادر';
+  static const usedExternalSearch = 'استُخدم بحث خارجي';
+  static const clearSearchCache = 'مسح نتائج البحث المؤقتة';
+  static const searchCacheCleared = 'مُسحت نتائج البحث المؤقتة من الذاكرة';
+
+  // BYOK
+  static const byokTitle = 'مفاتيح مزودي البحث (BYOK)';
+  static const byokNoneEligible =
+      'لا يوجد حالياً مزود بحث بمفتاح شخصي مسموح باستخدامه مباشرة من تطبيق الهاتف. ستظهر المزودات هنا بعد مراجعة شروط كل منها.';
+  static const byokDeferred = 'مؤجَّل';
+  static const byokKeyHint = 'الصق مفتاح API الخاص بك';
+  static const byokSave = 'حفظ المفتاح';
+  static const byokDelete = 'حذف المفتاح';
+  static const byokTest = 'اختبار الاتصال';
+  static const byokEnable = 'تفعيل هذا المزود';
+  static const byokSaved = 'حُفظ المفتاح بأمان على هذا الجهاز';
+  static const byokDeleted = 'حُذف المفتاح';
+  static const byokSavedTail = 'مفتاح محفوظ ينتهي بـ';
+  static const byokTerms = 'شروط المزود';
+  static const byokLocalWarning =
+      'يُحفظ المفتاح مشفّراً في مخزن أندرويد الآمن ولا يُعرض بعد الحفظ، لكن ذلك لا يمنع مستخدماً متمكناً أو جهازاً مروّتاً من استخراجه أثناء الاستخدام.';
+  static const byokTestConfirmTitle = 'اختبار الاتصال بالمزود';
+  static const byokTestConfirmBody = 'سيُرسل طلب تجريبي واحد إلى المزود باستخدام مفتاحك، وقد يُحتسب من حصتك.';
+  static const byokTestOk = 'نجح الاتصال بالمزود';
+  static const byokTestFailed = 'تعذّر الاتصال بالمزود بهذا المفتاح';
 }

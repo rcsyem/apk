@@ -11,6 +11,7 @@ import '../../models/model_importer.dart';
 import '../../models/model_manager.dart';
 import '../../native/native_info.dart';
 import '../strings_ar.dart';
+import 'byok_section.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -500,6 +501,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         onChanged: busy ? null : settings.setTemperature,
                       ),
                     ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 24),
+
+            // Section: Basit Search (On-Demand)
+            const _SectionHeader(
+              title: S.webSearch,
+              icon: Icons.travel_explore,
+            ),
+            Card(
+              key: const Key('webSearchSettingsCard'),
+              elevation: 0,
+              color: cs.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: cs.outlineVariant),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SwitchListTile(
+                      key: const Key('webSearchEnabledSwitch'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(S.webSearchSettingTitle),
+                      subtitle: const Text(S.webSearchSettingDesc),
+                      value: settings.webSearchEnabled,
+                      onChanged: busy
+                          ? null
+                          : (v) async {
+                              final chat = context.read<ChatController>();
+                              await settings.setWebSearchEnabled(v);
+                              if (!v) {
+                                chat.setSearchArmed(false);
+                                chat.clearSearchCache();
+                              }
+                            },
+                    ),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                        label: const Text(S.clearSearchCache),
+                        onPressed: () {
+                          context.read<ChatController>().clearSearchCache();
+                          _snack(S.searchCacheCleared);
+                        },
+                      ),
+                    ),
+                    const Divider(height: 20),
+                    ByokSection(locked: busy),
                   ],
                 ),
               ),

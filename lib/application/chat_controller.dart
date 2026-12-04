@@ -7,6 +7,9 @@ import '../data/models.dart';
 import '../engine/inference_engine.dart';
 import '../models/model_manager.dart';
 import '../presentation/strings_ar.dart';
+import '../search/evidence_prompt.dart';
+import '../search/search_coordinator.dart';
+import '../search/search_models.dart';
 import 'app_settings.dart';
 import 'context_builder.dart';
 import 'error_messages.dart';
@@ -25,17 +28,50 @@ enum ChatUiState {
   error,
 }
 
+/// Visible phases of an on-demand search for the current message.
+enum SearchPhase { idle, analyzing, awaitingConfirmation, searching, answering }
+
 /// Conversations + streaming generation. Invariants:
 ///  - the user's message is saved only when processing can proceed;
 ///  - partial assistant text is persisted while streaming;
 ///  - a failure never corrupts or deletes earlier messages;
 ///  - deletion is blocked during generation.
 class ChatController extends ChangeNotifier {
-  ChatController(this._repo, this._engine, this._models, this._settings);
+  ChatController(this._repo, this._engine, this._models, this._settings, {SearchCoordinator? search})
+      : _search = search;
   final ChatRepository _repo;
   final InferenceEngine _engine;
   final ModelManager _models;
   final AppSettings _settings;
+  final SearchCoordinator? _search;
+
+  // ---- Basit Search (On-Demand, one-shot) ----
+  bool _searchArmed = false;
+  SearchPhase searchPhase = SearchPhase.idle;
+  String? searchQuery; // the derived query, shown to the user while searching
+  SearchCancelToken? _searchCancel;
+
+  /// Asked before a query that may reveal personal data leaves the device.
+  /// Returning false (or no callback) keeps the answer local.
+  Future<bool> Function(String query)? confirmSensitiveQuery;
+
+  /// External search can be offered at all (connector wired + global switch on).
+  bool get searchAvailable => _search != null && _settings.webSearchEnabled;
+
+  /// 🌐 is on for the NEXT message only.
+  bool get searchArmed => _searchArmed && searchAvailable;
+  String? get searchProviderNameAr => _search?.connector.nameAr;
+  bool get searchNoticeAcknowledged => _settings.searchNoticeAcknowledged;
+  Future<void> acknowledgeSearchNotice() => _settings.acknowledgeSearchNotice();
+
+  /// Drops cached search results from memory (settings action / disabling search).
+  void clearSearchCache() => _search?.cache.clear();
+
+  void setSearchArmed(bool value) {
+    if (_generating || _sending) return;
+    _searchArmed = value && searchAvailable;
+    notifyListeners();
+  }
 
   List<Conversation> conversations = [];
   List<ChatMessage> messages = [];
@@ -173,6 +209,9 @@ class ChatController extends ChangeNotifier {
   Future<void> send(String text) async {
     final t = text.trim();
     if (t.isEmpty || _generating || _sending) return;
+    // One-shot: the toggle applies to this message and never carries over.
+    final useSearch = searchArmed;
+    _searchArmed = false;
 
     if (_models.active == null) {
       notice = S.noModelBannerDesc;
@@ -241,15 +280,49 @@ class ChatController extends ChangeNotifier {
     var status = MessageStatus.complete;
     String? failure;
 
+    String? sourceBlock;
+
     try {
       final history = messages
           .where((m) => m.id != placeholder.id && m.content.isNotEmpty)
-          .map((m) => ChatTurn(m.role == MessageRole.user ? ChatRole.user : ChatRole.assistant, m.content))
+          .map((m) => ChatTurn(m.role == MessageRole.user ? ChatRole.user : ChatRole.assistant,
+              EvidencePrompt.strip(m.content)))
           .toList();
       final nCtx = _settings.contextLength;
       final maxNew = math.min(512, nCtx ~/ 2);
-      final turns = await ContextBuilder.fit(history,
-          budgetTokens: nCtx - maxNew - 16, count: _engine.countPromptTokens);
+      final budget = nCtx - maxNew - 16;
+
+      SearchOutcome? outcome;
+      final search = _search;
+      if (useSearch && search != null) {
+        final r = await _runSearch(search, t, history);
+        outcome = r.outcome;
+        sourceBlock = r.block;
+      }
+      if (_stopRequested) throw const _StoppedBeforeAnswer();
+
+      var evidence = outcome?.evidence ?? const <Evidence>[];
+      late List<ChatTurn> turns;
+      while (true) {
+        final sys = evidence.isEmpty ? null : EvidencePrompt.systemTurn(evidence, outcome!.providerNameAr);
+        try {
+          final fitted = await ContextBuilder.fit(history,
+              budgetTokens: budget,
+              count: sys == null ? _engine.countPromptTokens : (ts) => _engine.countPromptTokens([sys, ...ts]));
+          turns = sys == null ? fitted : [sys, ...fitted];
+          break;
+        } on ContextTooSmallException {
+          if (evidence.isEmpty) rethrow;
+          // Drop the lowest-ranked source until the evidence fits the existing context.
+          evidence = evidence.sublist(0, evidence.length - 1);
+          sourceBlock = evidence.isEmpty
+              ? EvidencePrompt.failedBlock(outcome!.providerNameAr, S.searchContextTooSmall)
+              : EvidencePrompt.resultsBlock(
+                  SearchOutcome.results(outcome!.query!, evidence, outcome.providerNameAr));
+        }
+      }
+      searchPhase = useSearch ? SearchPhase.answering : SearchPhase.idle;
+      notifyListeners();
       final params = GenerationParams(temperature: _settings.temperature, maxNewTokens: maxNew);
 
       var lastWrite = DateTime.now();
@@ -264,6 +337,8 @@ class ChatController extends ChangeNotifier {
         notifyListeners();
       }
       status = _stopRequested ? MessageStatus.interrupted : MessageStatus.complete;
+    } on _StoppedBeforeAnswer {
+      status = MessageStatus.interrupted;
     } on ContextTooSmallException {
       status = MessageStatus.failed;
       failure = ErrorMessages.engine(EngineException(EngineErrorCode.contextExceeded));
@@ -278,6 +353,13 @@ class ChatController extends ChangeNotifier {
       failure = 'حدث خطأ غير متوقع. رسائلك السابقة محفوظة.';
       _lastFailed = true;
     } finally {
+      _searchCancel = null;
+      searchPhase = SearchPhase.idle;
+      searchQuery = null;
+      if (content.isNotEmpty && sourceBlock != null) {
+        content = EvidencePrompt.append(content, sourceBlock);
+        _replace(placeholder.id, content);
+      }
       try {
         if (content.isEmpty) {
           await _repo.deleteMessage(placeholder.id); // nothing worth keeping
@@ -304,7 +386,58 @@ class ChatController extends ChangeNotifier {
 
   Future<void> stop() async {
     _stopRequested = true;
+    _searchCancel?.cancel();
     await _engine.stop();
+  }
+
+  /// Analyse locally -> (confirm if sensitive) -> search. Never throws; any
+  /// failure yields a note and the local answer proceeds (spec §11).
+  Future<({SearchOutcome? outcome, String block})> _runSearch(
+      SearchCoordinator search, String question, List<ChatTurn> history) async {
+    final provider = search.connector.nameAr;
+    String failed(String reasonAr) => EvidencePrompt.failedBlock(provider, reasonAr);
+    try {
+      searchPhase = SearchPhase.analyzing;
+      notifyListeners();
+      // Only the previous assistant turn may help resolve a follow-up question;
+      // it is input to the local model, never sent anywhere.
+      String? previous;
+      for (var i = history.length - 2; i >= 0; i--) {
+        if (history[i].role == ChatRole.assistant) {
+          previous = history[i].content;
+          break;
+        }
+      }
+      final analyzed = await search.analyze(question, previousTurn: previous);
+      if (_stopRequested) {
+        return (outcome: null, block: failed(SearchCoordinator.reasonAr(SearchException(SearchFailureKind.cancelled))));
+      }
+      if (analyzed == null) return (outcome: null, block: failed(S.searchNoQuery));
+      searchQuery = analyzed.text;
+      if (analyzed.sensitive) {
+        searchPhase = SearchPhase.awaitingConfirmation;
+        notifyListeners();
+        final cb = confirmSensitiveQuery;
+        final ok = cb != null && await cb(analyzed.text);
+        if (!ok || _stopRequested) return (outcome: null, block: EvidencePrompt.skippedBlock());
+      }
+      searchPhase = SearchPhase.searching;
+      notifyListeners();
+      final token = SearchCancelToken();
+      _searchCancel = token;
+      final outcome = await search.run(analyzed.text, cancel: token);
+      switch (outcome.kind) {
+        case SearchOutcomeKind.results:
+          return (outcome: outcome, block: EvidencePrompt.resultsBlock(outcome));
+        case SearchOutcomeKind.noResults:
+          return (outcome: outcome, block: EvidencePrompt.noResultsBlock(outcome));
+        case SearchOutcomeKind.failed:
+          return (outcome: outcome, block: failed(SearchCoordinator.reasonAr(outcome.failure)));
+      }
+    } catch (e) {
+      debugPrint('Search step failed: ${e.runtimeType}'); // never log queries or keys
+      return (outcome: null, block: failed(SearchCoordinator.reasonAr(null)));
+    }
   }
 
   /// Dispatched when Flutter's AppLifecycleState changes.
@@ -372,4 +505,8 @@ class ChatController extends ChangeNotifier {
       await _models.unload();
     }
   }
+}
+
+class _StoppedBeforeAnswer implements Exception {
+  const _StoppedBeforeAnswer();
 }

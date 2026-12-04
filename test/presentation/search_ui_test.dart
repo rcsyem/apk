@@ -1,0 +1,225 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:local_ai_assistant/data/models.dart';
+import 'package:local_ai_assistant/presentation/chat/chat_screen.dart';
+import 'package:local_ai_assistant/presentation/settings/byok_section.dart';
+import 'package:local_ai_assistant/presentation/settings/settings_screen.dart';
+import 'package:local_ai_assistant/presentation/strings_ar.dart';
+import 'package:local_ai_assistant/search/byok/api_key_store.dart';
+import 'package:local_ai_assistant/search/byok/byok_provider.dart';
+import 'package:local_ai_assistant/search/evidence_prompt.dart';
+import 'package:local_ai_assistant/search/search_coordinator.dart';
+import 'package:local_ai_assistant/search/search_models.dart';
+import 'package:local_ai_assistant/application/app_settings.dart';
+import '../helpers/fake_search.dart';
+import '../helpers/fakes.dart';
+import 'ui_screens_test.dart' show createTestApp;
+
+Future<void> settle(WidgetTester tester) async {
+  await tester
+      .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
+void main() {
+  group('Chat 🌐 toggle', () {
+    late TestEnv env;
+    setUp(() async {
+      env = await TestEnv.create(
+        search: (engine) => SearchCoordinator(
+            generate: engine.generate, router: SearchRouter([FakeConnector()])),
+      );
+    });
+    tearDown(() => env.dispose());
+
+    testWidgets(
+        'first use explains what leaves the device, once; toggle is per message',
+        (tester) async {
+      await tester.pumpWidget(createTestApp(env, const ChatScreen()));
+      await settle(tester);
+      final toggle = find.byKey(const Key('webSearchToggle'));
+      expect(toggle, findsOneWidget);
+      expect(find.text(S.webSearchArmedHint), findsNothing);
+
+      await tester.tap(toggle);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(S.searchNoticeTitle), findsOneWidget);
+      expect(find.textContaining('عنوان IP'), findsOneWidget);
+      await tester.tap(find.text(S.searchNoticeAccept));
+      await settle(tester);
+      expect(env.settings.searchNoticeAcknowledged, isTrue);
+      expect(env.chat.searchArmed, isTrue);
+      expect(find.text(S.webSearchArmedHint), findsOneWidget);
+
+      // Off and on again: no second explanation.
+      await tester.tap(toggle);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(env.chat.searchArmed, isFalse);
+      await tester.tap(toggle);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(S.searchNoticeTitle), findsNothing);
+      expect(env.chat.searchArmed, isTrue);
+    });
+
+    testWidgets('declining the explanation leaves search off', (tester) async {
+      await tester.pumpWidget(createTestApp(env, const ChatScreen()));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('webSearchToggle')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text(S.cancel));
+      await settle(tester);
+      expect(env.chat.searchArmed, isFalse);
+      expect(env.settings.searchNoticeAcknowledged, isFalse);
+    });
+
+    testWidgets('global switch off hides 🌐', (tester) async {
+      await tester.runAsync(() => env.settings.setWebSearchEnabled(false));
+      await tester.pumpWidget(createTestApp(env, const ChatScreen()));
+      await settle(tester);
+      expect(find.byKey(const Key('webSearchToggle')), findsNothing);
+    });
+
+    testWidgets('an answer with sources shows a source card, not the raw block',
+        (tester) async {
+      final o = SearchOutcome.results(
+          'القاهرة',
+          [
+            Evidence(
+              sourceId: 'w:1',
+              title: 'القاهرة',
+              url: Uri.parse(
+                  'https://ar.wikipedia.org/wiki/%D8%A7%D9%84%D9%82%D8%A7%D9%87%D8%B1%D8%A9'),
+              snippet: 'x',
+              retrievedAt: DateTime.utc(2026, 12, 4),
+              licenseId: 'CC BY-SA 4.0',
+              licenseUrl: Uri.parse(
+                  'https://creativecommons.org/licenses/by-sa/4.0/deed.ar'),
+              sourceType: SourceType.encyclopedia,
+              providerNameAr: 'ويكيبيديا العربية',
+            ),
+          ],
+          'ويكيبيديا العربية');
+      await tester.runAsync(() async {
+        final c = await env.chatRepo.createConversation(title: 'ت');
+        await env.chatRepo.addMessage(
+            conversationId: c.id, role: MessageRole.user, content: 'سؤال');
+        await env.chatRepo.addMessage(
+            conversationId: c.id,
+            role: MessageRole.assistant,
+            content: EvidencePrompt.append(
+                'القاهرة عاصمة مصر [1].', EvidencePrompt.resultsBlock(o)));
+        await env.chat.open(c);
+      });
+      await tester.pumpWidget(createTestApp(env, const ChatScreen()));
+      await settle(tester);
+      expect(find.byKey(const Key('sourcesCard')), findsOneWidget);
+      expect(find.text('القاهرة عاصمة مصر [1].'), findsOneWidget);
+      expect(find.text('[1] القاهرة'), findsOneWidget);
+      expect(find.textContaining('CC BY-SA 4.0'), findsOneWidget);
+    });
+  });
+
+  group('Settings: search + BYOK', () {
+    late TestEnv env;
+    setUp(() async => env = await TestEnv.create(
+          search: (engine) => SearchCoordinator(
+              generate: engine.generate,
+              router: SearchRouter([FakeConnector()])),
+        ));
+    tearDown(() => env.dispose());
+
+    testWidgets('search switch persists; BYOK says no provider is eligible yet',
+        (tester) async {
+      await tester.pumpWidget(createTestApp(env, const SettingsScreen()));
+      await settle(tester);
+      final sw = find.byKey(const Key('webSearchEnabledSwitch'));
+      await tester.scrollUntilVisible(sw, 200,
+          scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(
+          find.descendant(of: sw, matching: find.byType(Switch)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(S.webSearchSettingTitle), findsOneWidget);
+      await tester.tap(find.descendant(of: sw, matching: find.byType(Switch)));
+      await settle(tester);
+      expect(env.settings.webSearchEnabled, isFalse);
+      expect(env.chat.searchAvailable, isFalse);
+      await tester.scrollUntilVisible(find.byKey(const Key('byokSection')), 200,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.text(S.byokNoneEligible), findsOneWidget);
+      expect(find.textContaining('Brave Search'), findsOneWidget);
+    });
+
+    testWidgets(
+        'provider tile: save hides the key, shows last 4, enabling is separate; delete clears',
+        (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = MemoryApiKeyStore();
+      var tested = 0;
+      final provider = ByokProvider(
+        id: 'demo',
+        nameAr: 'مزود تجريبي',
+        termsUrl: Uri.parse('https://example.com/terms'),
+        costNoteAr: 'التكلفة على حسابك',
+        dataSentNoteAr: 'يتلقى كلمات البحث وعنوان IP',
+        createConnector: (_) => FakeConnector(),
+        testConnection: (k) async {
+          tested++;
+          return k == 'sk_demo_ABCDEFGH9876';
+        },
+      );
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppSettings>.value(value: env.settings),
+          Provider<ApiKeyStore>.value(value: store),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+              body: SingleChildScrollView(
+                  child:
+                      ByokSection(providers: [provider], deferred: const []))),
+        ),
+      ));
+      await settle(tester);
+      final field = find.byKey(const Key('byok-field-demo'));
+      expect(tester.widget<TextField>(field).obscureText, isTrue);
+      final sw = find.byType(Switch);
+      expect(tester.widget<Switch>(sw).onChanged,
+          isNull); // no key -> cannot enable
+
+      await tester.enterText(field, 'bad key');
+      await tester.tap(find.text(S.byokSave));
+      await settle(tester);
+      expect(await tester.runAsync(() => store.hasKey('demo')), isFalse);
+
+      await tester.enterText(field, 'sk_demo_ABCDEFGH9876');
+      await tester.tap(find.text(S.byokSave));
+      await settle(tester);
+      await settle(tester);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.textContaining('9876'), findsOneWidget);
+      expect(find.textContaining('ABCDEFGH'), findsNothing);
+      expect(
+          tester.widget<Switch>(sw).value, isFalse); // saving does not enable
+      expect(
+          await tester
+              .runAsync(() => env.settings.isByokProviderEnabled('demo')),
+          isFalse);
+
+      // Connection test only after explicit confirmation.
+      await tester.tap(find.text(S.byokTest));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tested, 0);
+      await tester.tap(find.widgetWithText(FilledButton, S.byokTest));
+      await settle(tester);
+      expect(tested, 1);
+
+      await tester.tap(find.text(S.byokDelete));
+      await settle(tester);
+      await settle(tester);
+      expect(await tester.runAsync(() => store.hasKey('demo')), isFalse);
+      expect(find.textContaining('9876'), findsNothing);
+    });
+  });
+}

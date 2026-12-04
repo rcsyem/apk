@@ -15,6 +15,9 @@ import 'models/download_manager.dart';
 import 'models/model_importer.dart';
 import 'models/model_manager.dart';
 import 'native/native_info.dart';
+import 'search/byok/api_key_store.dart';
+import 'search/search_coordinator.dart';
+import 'search/wikipedia_ar_connector.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,12 +40,19 @@ Future<void> main() async {
     native: native,
   );
   await models.init();
-  final chat = ChatController(chatRepo, engine, models, settings);
+  // Basit Search: on-demand only; nothing connects until the user sends a
+  // message with 🌐 on. MVP router: Arabic Wikipedia only.
+  final search = SearchCoordinator(
+    generate: engine.generate,
+    router: SearchRouter([WikipediaArConnector()]),
+  );
+  final chat = ChatController(chatRepo, engine, models, settings, search: search);
   await chat.init();
 
   runApp(MultiProvider(
     providers: [
       Provider<NativeInfo>.value(value: native),
+      Provider<ApiKeyStore>.value(value: SecureApiKeyStore()),
       Provider<ModelRepository>.value(value: modelRepo),
       ChangeNotifierProvider<AppSettings>.value(value: settings),
       ChangeNotifierProvider<ModelManager>.value(value: models),

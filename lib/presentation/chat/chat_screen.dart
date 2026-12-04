@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../application/chat_controller.dart';
 import '../../data/models.dart';
 import '../../models/model_manager.dart';
+import '../../search/evidence_prompt.dart';
 import '../strings_ar.dart';
 import '../utils/date_formatter.dart';
 
@@ -29,6 +30,81 @@ class _ChatScreenState extends State<ChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   bool _isSubmitting = false;
+  ChatController? _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = context.read<ChatController>();
+    _controller!.confirmSensitiveQuery = _confirmSensitiveQuery;
+  }
+
+  /// Shown only when the derived query may reveal personal data (spec §3).
+  Future<bool> _confirmSensitiveQuery(String query) async {
+    if (!mounted) return false;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text(S.searchSensitiveTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(S.searchSensitiveBody),
+            const SizedBox(height: 8),
+            SelectableText('«$query»', style: const TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text(S.searchKeepLocal)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text(S.searchSendAnyway)),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  /// 🌐 toggles external search for the next message only. The first time,
+  /// it explains what leaves the device; the explanation is shown once.
+  Future<void> _toggleSearch(ChatController c) async {
+    if (c.searchArmed) {
+      c.setSearchArmed(false);
+      return;
+    }
+    if (!c.searchNoticeAcknowledged) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text(S.searchNoticeTitle),
+          content: const SingleChildScrollView(child: Text(S.searchNoticeBody)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text(S.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text(S.searchNoticeAccept)),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      await c.acknowledgeSearchNotice();
+    }
+    c.setSearchArmed(true);
+  }
+
+  String _generatingLabel(ChatController c) {
+    switch (c.searchPhase) {
+      case SearchPhase.analyzing:
+        return S.searchAnalyzing;
+      case SearchPhase.awaitingConfirmation:
+        return S.searchAwaitingConfirm;
+      case SearchPhase.searching:
+        final q = c.searchQuery;
+        return 'جارٍ البحث في ${c.searchProviderNameAr ?? ''}${q == null ? '' : ' عن «$q»'}...';
+      case SearchPhase.answering:
+        return S.searchAnswering;
+      case SearchPhase.idle:
+        return S.generating;
+    }
+  }
 
   @override
   void didUpdateWidget(covariant ChatScreen oldWidget) {
@@ -39,6 +115,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    if (_controller?.confirmSensitiveQuery == _confirmSensitiveQuery) {
+      _controller?.confirmSensitiveQuery = null;
+    }
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -316,13 +395,15 @@ class _ChatScreenState extends State<ChatScreen> {
                                       CircularProgressIndicator(strokeWidth: 2),
                                 ),
                                 const SizedBox(width: 10),
-                                Text(
-                                  S.generating,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
+                                Flexible(
+                                  child: Text(
+                                    _generatingLabel(c),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
-                                const Spacer(),
+                                const SizedBox(width: 8),
                                 TextButton.icon(
                                   icon: const Icon(Icons.stop, size: 16),
                                   label: const Text(S.stopGeneration),
@@ -353,9 +434,41 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ],
               ),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (c.searchArmed && !c.generating)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6, right: 4, left: 4),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          S.webSearchArmedHint,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  if (c.searchAvailable) ...[
+                    IconButton(
+                      key: const Key('webSearchToggle'),
+                      tooltip: c.searchArmed ? S.webSearchToggleOn : S.webSearchToggleOff,
+                      isSelected: c.searchArmed,
+                      icon: const Icon(Icons.language),
+                      selectedIcon: const Icon(Icons.travel_explore),
+                      style: IconButton.styleFrom(
+                        backgroundColor: c.searchArmed ? cs.primaryContainer : null,
+                        foregroundColor: c.searchArmed ? cs.primary : cs.onSurfaceVariant,
+                      ),
+                      onPressed: (c.generating || _isSubmitting) ? null : () => _toggleSearch(c),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   Expanded(
                     child: TextField(
                       controller: _input,
@@ -409,6 +522,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       icon: const Icon(Icons.send_rounded),
                       onPressed: canSend ? () => _handleSend(c) : null,
                     ),
+                ],
+              ),
                 ],
               ),
             ),
@@ -473,6 +588,7 @@ class _MessageBubble extends StatelessWidget {
     final cs = theme.colorScheme;
     final interrupted =
         !mine && m.status == MessageStatus.interrupted && m.content.isNotEmpty;
+    final parsed = mine ? ParsedAnswer(m.content, null) : EvidencePrompt.parse(m.content);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -533,7 +649,7 @@ class _MessageBubble extends StatelessWidget {
                       if (!mine && m.content.isNotEmpty) ...[
                         const SizedBox(width: 8),
                         InkWell(
-                          onTap: () => _copy(context, m.content),
+                          onTap: () => _copy(context, m.content.replaceAll('\u2063', '')),
                           child: Icon(
                             Icons.copy_outlined,
                             size: 14,
@@ -545,7 +661,7 @@ class _MessageBubble extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   SelectableText(
-                    m.content.isEmpty ? '...' : m.content,
+                    parsed.body.isEmpty ? '...' : parsed.body,
                     textDirection: TextDirection.rtl,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: mine ? cs.onPrimaryContainer : cs.onSurface,
@@ -553,6 +669,10 @@ class _MessageBubble extends StatelessWidget {
                       fontSize: 14.5,
                     ),
                   ),
+                  if (parsed.block != null) ...[
+                    const SizedBox(height: 8),
+                    _SourcesCard(block: parsed.block!),
+                  ],
                   if (interrupted) ...[
                     const SizedBox(height: 6),
                     Container(
@@ -579,6 +699,58 @@ class _MessageBubble extends StatelessWidget {
               backgroundColor: cs.primary,
               child: Icon(Icons.person_outline, size: 18, color: cs.onPrimary),
             ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Source cards for an answer that used (or tried) external search: title,
+/// link, retrieval date and license notice, or the failure / no-results note.
+class _SourcesCard extends StatelessWidget {
+  const _SourcesCard({required this.block});
+  final SourceBlock block;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final small = theme.textTheme.labelSmall;
+    return Container(
+      key: const Key('sourcesCard'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: cs.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(Icons.travel_explore, size: 14, color: cs.primary),
+            const SizedBox(width: 6),
+            Text(block.sources.isEmpty ? S.usedExternalSearch : S.sources,
+                style: small?.copyWith(fontWeight: FontWeight.bold, color: cs.primary)),
+          ]),
+          if (block.header.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(block.header, style: small?.copyWith(color: cs.onSurfaceVariant)),
+          ],
+          for (final src in block.sources) ...[
+            const SizedBox(height: 6),
+            Text('[${src.index}] ${src.title}',
+                style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+            SelectableText(src.url,
+                textDirection: TextDirection.ltr,
+                style: small?.copyWith(color: cs.primary, decoration: TextDecoration.underline)),
+          ],
+          if (block.footer.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            SelectableText(block.footer,
+                style: small?.copyWith(color: cs.onSurfaceVariant, fontSize: 10)),
           ],
         ],
       ),

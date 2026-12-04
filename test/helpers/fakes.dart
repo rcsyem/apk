@@ -8,6 +8,7 @@ import 'package:local_ai_assistant/data/model_repository.dart';
 import 'package:local_ai_assistant/engine/inference_engine.dart';
 import 'package:local_ai_assistant/models/model_manager.dart';
 import 'package:local_ai_assistant/native/native_info.dart';
+import 'package:local_ai_assistant/search/search_coordinator.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'gguf_builder.dart';
 
@@ -35,6 +36,13 @@ class FakeNative implements NativeInfo {
 class FakeEngine implements InferenceEngine {
   final List<String> log = [];
   List<String> script = ['مرحبا', ' بك'];
+
+  /// Optional per-call scripts: each generate() call takes the next one first
+  /// (used to script the local query analysis and then the answer).
+  final List<List<String>> scriptQueue = [];
+
+  /// Every prompt passed to generate(), in order.
+  final List<List<ChatTurn>> turnsLog = [];
   Duration pieceDelay = Duration.zero;
   Duration loadDelay = Duration.zero;
   Duration unloadDelay = Duration.zero;
@@ -86,6 +94,8 @@ class FakeEngine implements InferenceEngine {
   Stream<String> generate(List<ChatTurn> turns, GenerationParams params) async* {
     log.add('generate:${turns.length}');
     lastTurns = turns;
+    turnsLog.add(turns);
+    final script = scriptQueue.isNotEmpty ? scriptQueue.removeAt(0) : this.script;
     _stopFlag = false;
     _set(EngineState.generating);
     try {
@@ -128,7 +138,7 @@ class TestEnv {
   late ModelManager models;
   late ChatController chat;
 
-  static Future<TestEnv> create({int models = 1}) async {
+  static Future<TestEnv> create({int models = 1, SearchCoordinator Function(FakeEngine engine)? search}) async {
     sqfliteFfiInit();
     final e = TestEnv();
     e.dir = await Directory.systemTemp.createTemp('lai_test');
@@ -160,7 +170,7 @@ class TestEnv {
     }
     await e.models.init();
     if (models > 0) await e.settings.setActiveModelId('m1');
-    e.chat = ChatController(e.chatRepo, e.engine, e.models, e.settings);
+    e.chat = ChatController(e.chatRepo, e.engine, e.models, e.settings, search: search?.call(e.engine));
     await e.chat.init();
     return e;
   }
