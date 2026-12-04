@@ -386,5 +386,52 @@ void main() {
       expect(exitCalls, 0);
       env.chat.setGeneratingForTesting(false);
     });
+    testWidgets('Settings locks model management and parameters during a generation',
+        (tester) async {
+      // Tall surface so the lazily built settings list contains every control.
+      tester.view.physicalSize = const Size(800, 6000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(createTestApp(env, const SettingsScreen()));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('settings-generating-banner')), findsNothing);
+      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNotNull);
+
+      env.chat.setGeneratingForTesting(true);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('settings-generating-banner')), findsOneWidget);
+      expect(find.text(S.settingsLockedWhileGenerating), findsOneWidget);
+      expect(find.byType(RadioListTile<String>), findsWidgets);
+      expect(find.widgetWithIcon(IconButton, Icons.delete_outline), findsWidgets);
+      for (final r in tester.widgetList<RadioListTile<String>>(find.byType(RadioListTile<String>))) {
+        expect(r.onChanged, isNull);
+      }
+      for (final b in tester.widgetList<IconButton>(find.widgetWithIcon(IconButton, Icons.delete_outline))) {
+        expect(b.onPressed, isNull);
+      }
+      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
+      expect(tester.widget<DropdownButton<int>>(find.byType(DropdownButton<int>)).onChanged, isNull);
+
+      env.chat.setGeneratingForTesting(false);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('settings-generating-banner')), findsNothing);
+      expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNotNull);
+    });
+
+    testWidgets('ChatScreen is only active (auto-scrolling) while its tab is shown', (tester) async {
+      await pumpNav(tester);
+      bool chatActive() => tester.widget<ChatScreen>(find.byType(ChatScreen, skipOffstage: false)).isActive;
+      expect(chatActive(), isFalse);
+      await tapTab(tester, S.chat);
+      expect(chatActive(), isTrue);
+      env.chat.setGeneratingForTesting(true);
+      await tapTab(tester, S.settings);
+      expect(chatActive(), isFalse);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+      await pressBack(tester);
+      expect(chatActive(), isTrue);
+      env.chat.setGeneratingForTesting(false);
+    });
   });
 }

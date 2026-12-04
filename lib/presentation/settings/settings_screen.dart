@@ -2,6 +2,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../application/app_settings.dart';
+import '../../application/chat_controller.dart';
+import '../../application/error_messages.dart';
 import '../../data/model_repository.dart';
 import '../../models/download_manager.dart';
 import '../../models/model_catalog.dart';
@@ -105,7 +107,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
-    if (ok == true) await models.delete(m.id);
+    if (ok != true) return;
+    try {
+      await models.delete(m.id);
+    } on ModelLoadException catch (e) {
+      _snack(e.messageAr);
+    }
+  }
+
+  Future<void> _select(String id) async {
+    try {
+      await context.read<ModelManager>().select(id);
+    } on ModelLoadException catch (e) {
+      _snack(e.messageAr);
+    }
   }
 
   @override
@@ -116,6 +131,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final settings = context.watch<AppSettings>();
     final dm = context.watch<DownloadManager>();
     final pr = dm.progress;
+    // While a reply is being generated, model management and generation
+    // parameters are locked so the loaded model is never unloaded, reloaded or
+    // re-inspected (GGUF header read + memory probe) mid-reply.
+    final busy = context.select<ChatController, bool>((c) => c.generating) ||
+        models.state == ModelLifecycleState.generating;
 
     return Scaffold(
       appBar: AppBar(
@@ -125,6 +145,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: ListView(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           children: [
+            if (busy)
+              Card(
+                key: const ValueKey('settings-generating-banner'),
+                elevation: 0,
+                color: cs.tertiaryContainer,
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.hourglass_top, size: 18, color: cs.onTertiaryContainer),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          S.settingsLockedWhileGenerating,
+                          style: TextStyle(fontSize: 13, color: cs.onTertiaryContainer),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             // Section 1: Installed Models
             const _SectionHeader(
               title: S.installedModels,
@@ -160,9 +202,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       RadioListTile<String>(
                         value: m.id,
                         groupValue: settings.activeModelId,
-                        onChanged: (v) {
-                          if (v != null) models.select(v);
-                        },
+                        onChanged: busy
+                            ? null
+                            : (v) {
+                                if (v != null) _select(v);
+                              },
                         title: Text(
                           m.name,
                           overflow: TextOverflow.ellipsis,
@@ -176,7 +220,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         secondary: IconButton(
                           tooltip: S.delete,
                           icon: const Icon(Icons.delete_outline, size: 20),
-                          onPressed: () => _confirmDelete(m),
+                          onPressed: busy ? null : () => _confirmDelete(m),
                         ),
                       ),
                   ],
@@ -195,7 +239,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     )
                   : const Icon(Icons.file_open_outlined),
               label: Text(_importing ? S.importing : S.importGguf),
-              onPressed: _importing ? null : _import,
+              onPressed: (_importing || busy) ? null : _import,
             ),
 
             const SizedBox(height: 24),
@@ -367,7 +411,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     IconButton(
                                       tooltip: S.resume,
                                       icon: const Icon(Icons.play_arrow),
-                                      onPressed: () => _download(e),
+                                      onPressed: busy ? null : () => _download(e),
                                     ),
                                   if (pr.state == DownloadState.idle ||
                                       pr.state == DownloadState.cancelled ||
@@ -378,7 +422,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       style: FilledButton.styleFrom(
                                         visualDensity: VisualDensity.compact,
                                       ),
-                                      onPressed: () => _download(e),
+                                      onPressed: busy ? null : () => _download(e),
                                     ),
                                   if (dm.active ||
                                       pr.state == DownloadState.paused)
@@ -415,7 +459,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   children: [
                     FutureBuilder<List<int>>(
-                      future: models.allowedContexts(),
+                      future: busy ? null : models.allowedContexts(),
                       builder: (context, snap) {
                         final allowed = snap.data ?? const <int>[];
                         final options = {
@@ -435,9 +479,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               for (final v in options)
                                 DropdownMenuItem(value: v, child: Text('$v'))
                             ],
-                            onChanged: (v) {
-                              if (v != null) settings.setContextLength(v);
-                            },
+                            onChanged: busy
+                                ? null
+                                : (v) {
+                                    if (v != null) settings.setContextLength(v);
+                                  },
                           ),
                         );
                       },
@@ -451,7 +497,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         min: AppSettings.minTemperature,
                         max: AppSettings.maxTemperature,
                         divisions: 15,
-                        onChanged: settings.setTemperature,
+                        onChanged: busy ? null : settings.setTemperature,
                       ),
                     ),
                   ],

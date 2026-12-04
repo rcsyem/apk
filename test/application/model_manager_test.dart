@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_ai_assistant/application/error_messages.dart';
 import 'package:local_ai_assistant/engine/inference_engine.dart';
@@ -70,5 +71,68 @@ void main() {
     expect(env.engine.log.contains('unload'), isTrue);
     expect(env.models.installed.map((m) => m.id), ['m2']);
     expect(env.settings.activeModelId, isNull);
+  });
+
+  group('protection while generating', () {
+    late StreamSubscription<String> sub;
+    late Completer<void> done;
+
+    Future<void> startGenerating() async {
+      await env.models.ensureLoaded();
+      env.engine.hold = Completer<void>();
+      done = Completer<void>();
+      sub = env.engine
+          .generate(const [ChatTurn(ChatRole.user, 'سؤال')], const GenerationParams())
+          .listen((_) {}, onDone: done.complete);
+      await Future<void>.delayed(Duration.zero);
+      expect(env.engine.state, EngineState.generating);
+    }
+
+    Future<void> finish() async {
+      env.engine.hold!.complete();
+      await done.future;
+      await sub.cancel();
+    }
+
+    test('refresh/settings notifications keep the generating state', () async {
+      await startGenerating();
+      expect(env.models.state, ModelLifecycleState.generating);
+      await env.models.refresh();
+      expect(env.models.state, ModelLifecycleState.generating);
+      await env.settings.setTemperature(0.5);
+      expect(env.models.state, ModelLifecycleState.generating);
+      await finish();
+      expect(env.models.state, ModelLifecycleState.ready);
+    });
+
+    test('switchModel is refused while generating and nothing is unloaded', () async {
+      await startGenerating();
+      await expectLater(env.models.switchModel('m2', loadImmediately: true),
+          throwsA(isA<ModelLoadException>()));
+      expect(env.engine.log, isNot(contains('unload')));
+      expect(env.engine.log, isNot(contains('stop')));
+      expect(env.models.loadedId, 'm1');
+      expect(env.settings.activeModelId, 'm1');
+      await finish();
+      // Allowed again once the generation ended.
+      await env.models.switchModel('m2', loadImmediately: true);
+      expect(env.models.loadedId, 'm2');
+    });
+
+    test('deleting the loaded model is refused while generating', () async {
+      await startGenerating();
+      await expectLater(env.models.delete('m1'), throwsA(isA<ModelLoadException>()));
+      expect(env.engine.log, isNot(contains('unload')));
+      expect(env.models.installed.map((m) => m.id), containsAll(['m1', 'm2']));
+      await finish();
+    });
+
+    test('deleting a model that is not loaded is still allowed while generating', () async {
+      await startGenerating();
+      await env.models.delete('m2');
+      expect(env.engine.log, isNot(contains('unload')));
+      expect(env.models.installed.map((m) => m.id), ['m1']);
+      await finish();
+    });
   });
 }

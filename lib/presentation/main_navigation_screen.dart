@@ -92,7 +92,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           index: _currentIndex,
           children: [
             HomeScreen(onNavigateToTab: _setTab),
-            ChatScreen(onNavigateToSettings: () => _setTab(3)),
+            ChatScreen(
+              isActive: _currentIndex == 1,
+              onNavigateToSettings: () => _setTab(3),
+            ),
             ConversationsScreen(onNavigateToChat: () => _setTab(1)),
             const SettingsScreen(),
           ],

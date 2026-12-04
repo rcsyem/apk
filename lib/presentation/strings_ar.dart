@@ -106,6 +106,9 @@ class S {
   static const aboutAppDescription =
       'بسيط — مساعد ذكاء اصطناعي يعمل محلياً على جهازك.\n\nتم بناء وتطوير هذا التطبيق من قبل الباحث الأمني رفيق مجلي.';
   // Android back navigation
+  // Settings lock during generation
+  static const settingsLockedWhileGenerating =
+      'جارٍ توليد رد الآن؛ إدارة النماذج والإعدادات معطلة مؤقتاً حتى ينتهي التوليد أو توقفه.';
   static const pressBackAgainToExit = 'اضغط مرة أخرى للخروج من التطبيق';
 
   static const developerCredit =

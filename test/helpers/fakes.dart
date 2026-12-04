@@ -40,6 +40,10 @@ class FakeEngine implements InferenceEngine {
   Duration unloadDelay = Duration.zero;
   Object? failLoadWith;
   bool throwAfterFirstPiece = false;
+
+  /// When set, generate() enters the generating state and then waits for this
+  /// to complete before yielding anything (lets tests observe "generating").
+  Completer<void>? hold;
   List<ChatTurn> lastTurns = const [];
   bool _stopFlag = false;
   EngineState _state = EngineState.idle;
@@ -85,6 +89,7 @@ class FakeEngine implements InferenceEngine {
     _stopFlag = false;
     _set(EngineState.generating);
     try {
+      if (hold != null) await hold!.future;
       for (var i = 0; i < script.length; i++) {
         if (_stopFlag) break;
         if (pieceDelay > Duration.zero) await Future<void>.delayed(pieceDelay);

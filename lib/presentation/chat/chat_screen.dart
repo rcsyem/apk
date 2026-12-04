@@ -11,9 +11,15 @@ class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key,
     this.onNavigateToSettings,
+    this.isActive = true,
   });
 
   final VoidCallback? onNavigateToSettings;
+
+  /// False while another tab is shown (the screen stays alive in an
+  /// IndexedStack). Auto-scroll is skipped then, so streaming tokens do not
+  /// schedule scroll animations for an invisible list.
+  final bool isActive;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -25,6 +31,13 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isSubmitting = false;
 
   @override
+  void didUpdateWidget(covariant ChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Catch up with text streamed while the tab was hidden.
+    if (widget.isActive && !oldWidget.isActive) _scrollToEnd();
+  }
+
+  @override
   void dispose() {
     _input.dispose();
     _scroll.dispose();
@@ -32,7 +45,9 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _scrollToEnd() {
+    if (!widget.isActive) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isActive) return;
       if (_scroll.hasClients) {
         _scroll.animateTo(
           _scroll.position.maxScrollExtent,
@@ -76,7 +91,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final canSend = isModelReady && !c.generating && !_isSubmitting;
 
     // Trigger auto-scroll on generating new tokens
-    if (c.generating) {
+    if (c.generating && widget.isActive) {
       _scrollToEnd();
     }
 

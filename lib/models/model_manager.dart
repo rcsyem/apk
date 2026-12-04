@@ -126,6 +126,10 @@ class ModelManager extends ChangeNotifier {
   void _syncState() {
     if (active == null) {
       _state = ModelLifecycleState.noModel;
+    } else if (loadedId == active!.id && engine.state == EngineState.generating) {
+      // A refresh/settings notification mid-generation must not drop the state
+      // back to "downloaded" while the model is busy producing tokens.
+      _state = ModelLifecycleState.generating;
     } else if (loadedId == active!.id && engine.state == EngineState.ready) {
       _state = ModelLifecycleState.ready;
     } else if (loading) {
@@ -142,12 +146,19 @@ class ModelManager extends ChangeNotifier {
     }
   }
 
-  /// Selects and switches active model safely, stopping any generation and unloading first.
+  /// True while the engine is producing tokens. Switching or deleting the
+  /// loaded model is refused in this state so it is never unloaded mid-reply.
+  bool get isGenerating => engine.state == EngineState.generating;
+
+  static const busyGeneratingMessage =
+      'لا يمكن تبديل النموذج أو حذفه أثناء التوليد. أوقف التوليد أو انتظر اكتماله.';
+
+  /// Selects and switches active model safely (refused while generating).
   Future<void> select(String id) => switchModel(id);
 
   /// Safe sequential model switching adhering to single-model memory policy:
   /// 1. Block concurrent calls via lock.
-  /// 2. Stop ongoing generation safely.
+  /// 2. Refuse while a generation is running (throws [ModelLoadException]).
   /// 3. Unload previous model & ensure native memory is freed.
   /// 4. Set new active model in settings.
   /// 5. Verify and load new model if requested.
@@ -160,7 +171,10 @@ class ModelManager extends ChangeNotifier {
           return;
         }
 
-        // 1 & 2 & 3: Stop generation and unload previous model
+        // 2: Never unload the model while it is generating.
+        if (isGenerating) throw ModelLoadException(busyGeneratingMessage);
+
+        // 3: Unload previous model
         if (loadedId != null || engine.state != EngineState.idle) {
           _state = ModelLifecycleState.unloading;
           notifyListeners();
@@ -191,6 +205,9 @@ class ModelManager extends ChangeNotifier {
   Future<void> unload() => _lock.run(_unloadLocked);
 
   Future<void> delete(String id) => _lock.run(() async {
+        if (loadedId == id && isGenerating) {
+          throw ModelLoadException(busyGeneratingMessage);
+        }
         if (loadedId == id) {
           _state = ModelLifecycleState.unloading;
           notifyListeners();
