@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <atomic>
 #include <vector>
 extern "C" {
 typedef int32_t llama_token;
@@ -69,4 +70,7 @@ extern int g_fake_null_pos_decodes;      // decodes submitted without explicit p
 extern int g_fake_pos_violations;        // pos != cached length, non-contiguous, or >= n_ctx
 extern int g_fake_sample_without_logits; // sampled although the last decode requested no logits
 extern int g_fake_clear_calls;
+extern std::atomic<int> g_fake_template_calls;  // llama_chat_apply_template invocations
+extern std::atomic<int> g_fake_tokenize_calls;  // llama_tokenize invocations (atomic: counted from several threads)
+extern const char *g_fake_template; // template text returned by llama_model_chat_template
 void fake_reset_decode_log();

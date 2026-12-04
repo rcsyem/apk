@@ -18,6 +18,8 @@ const char *g_fake_raw = nullptr;
 int g_fake_raw_len = 0;
 int g_fake_fail_batch = 0, g_fake_fail_decode_at = 0, g_fake_tokenize_overflow = 0;
 llama_load_mode g_fake_seen_load_mode = LLAMA_LOAD_MODE_AUTO;
+std::atomic<int> g_fake_template_calls{0}, g_fake_tokenize_calls{0};
+const char *g_fake_template = "fake";
 std::vector<FakeDecode> g_fake_decodes;
 int g_fake_null_pos_decodes = 0, g_fake_pos_violations = 0, g_fake_sample_without_logits = 0, g_fake_clear_calls = 0;
 static int g_decode_calls = 0;
@@ -69,10 +71,11 @@ const llama_vocab *llama_model_get_vocab(const llama_model *) {
   return &g_vocab;
 }
 const char *llama_model_chat_template(const llama_model *m, const char *) {
-  return m->path.find("notemplate") != std::string::npos ? nullptr : "fake";
+  return m->path.find("notemplate") != std::string::npos ? nullptr : g_fake_template;
 }
 int32_t llama_chat_apply_template(const char *, const llama_chat_message *m, size_t n,
                                   bool, char *buf, int32_t len) {
+  g_fake_template_calls++;
   std::string out;
   for (size_t i = 0; i < n; i++) {
     if (std::string(m[i].content) == "BADTEMPLATE") return -1;
@@ -84,6 +87,7 @@ int32_t llama_chat_apply_template(const char *, const llama_chat_message *m, siz
 }
 int32_t llama_tokenize(const llama_vocab *, const char *t, int32_t tl, llama_token *o,
                        int32_t max, bool, bool) {
+  g_fake_tokenize_calls++;
   if (g_fake_tokenize_overflow) return INT32_MIN;
   if (tl > max) return -tl;
   for (int i = 0; i < tl; i++) o[i] = (unsigned char)t[i];

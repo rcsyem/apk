@@ -436,6 +436,126 @@ int main() {
   }
 
 
+  // ================= prompt-token cache (TTFT): count -> generate reuse =================
+  {
+    e = load("/tmp/lai_t/model.gguf", 2048);
+    g_fake_eog_after = 5;
+    const char *ra[] = {"user", "assistant", "user"};
+    const char *ca[] = {"سؤال أول", "رد أول", "سؤال ثانٍ"};
+    const char *cb[] = {"سؤال أول", "رد أول", "سؤال مختلف"};
+    const char *rx[] = {"user", "user", "user"};  // same contents, different roles
+    auto gen3 = [&](const char **r, const char **c, int n) {
+      char er[128];
+      CHECK(lai_generate_start(e, r, c, n, 0.7f, 5, er, sizeof er) == LAI_OK);
+      Out res = drain(e);
+      CHECK(res.result == LAI_OK);
+    };
+    int pt = 0, gt = 0;
+
+    // Baseline without cache: one template application, two tokenize passes (size + fill).
+    g_fake_template_calls = g_fake_tokenize_calls = 0;
+    gen3(ra, ca, 3);
+    CHECK(g_fake_template_calls == 1 && g_fake_tokenize_calls == 2);
+    lai_stats(e, &pt, &gt);
+    const int baseline_pt = pt;
+
+    // 1) count then generate the SAME messages: generation reuses the tokens.
+    const int counted = lai_count_prompt_tokens(e, ra, ca, 3);
+    CHECK(counted == baseline_pt);
+    g_fake_template_calls = g_fake_tokenize_calls = 0;
+    gen3(ra, ca, 3);
+    CHECK(g_fake_template_calls == 0 && g_fake_tokenize_calls == 0);  // hit
+    lai_stats(e, &pt, &gt);
+    CHECK(pt == baseline_pt);                                         // identical prompt
+
+    // 2) one-shot: the same request again without a new count is a miss.
+    g_fake_template_calls = 0;
+    gen3(ra, ca, 3);
+    CHECK(g_fake_template_calls == 1);
+
+    // 3) different content: miss, and the stale entry is consumed too.
+    CHECK(lai_count_prompt_tokens(e, ra, ca, 3) > 0);
+    g_fake_template_calls = 0;
+    gen3(ra, cb, 3);
+    CHECK(g_fake_template_calls == 1);
+    g_fake_template_calls = 0;
+    gen3(ra, ca, 3);                                                  // A was cleared by B's start
+    CHECK(g_fake_template_calls == 1);
+
+    // 4) same contents but different roles: miss.
+    CHECK(lai_count_prompt_tokens(e, ra, ca, 3) > 0);
+    g_fake_template_calls = 0;
+    gen3(rx, ca, 3);
+    CHECK(g_fake_template_calls == 1);
+
+    // 5) a different chat template text: miss.
+    CHECK(lai_count_prompt_tokens(e, ra, ca, 3) > 0);
+    g_fake_template = "fake-other";
+    g_fake_template_calls = 0;
+    gen3(ra, ca, 3);
+    CHECK(g_fake_template_calls == 1);
+    g_fake_template = "fake";
+
+    // 6) fewer messages (a suffix): miss.
+    CHECK(lai_count_prompt_tokens(e, ra, ca, 3) > 0);
+    g_fake_template_calls = 0;
+    gen3(ra + 1, ca + 1, 2);
+    CHECK(g_fake_template_calls == 1);
+
+    // 7) lai_stop invalidates the cache.
+    CHECK(lai_count_prompt_tokens(e, ra, ca, 3) > 0);
+    lai_stop(e);
+    g_fake_template_calls = 0;
+    gen3(ra, ca, 3);
+    CHECK(g_fake_template_calls == 1);
+
+    // 8) ContextBuilder binary search: several counts, generation picks any counted suffix.
+    CHECK(lai_count_prompt_tokens(e, ra, ca, 3) > 0);
+    CHECK(lai_count_prompt_tokens(e, ra + 2, ca + 2, 1) > 0);
+    CHECK(lai_count_prompt_tokens(e, ra + 1, ca + 1, 2) > 0);
+    g_fake_template_calls = 0;
+    gen3(ra + 2, ca + 2, 1);
+    CHECK(g_fake_template_calls == 0);
+    g_fake_template_calls = 0;
+    gen3(ra + 1, ca + 1, 2);                                          // consumed with the previous start
+    CHECK(g_fake_template_calls == 1);
+
+    // 9) bounded: more than 8 distinct counts evict the oldest entry.
+    std::vector<std::string> many;
+    for (int i = 0; i < 10; i++) many.push_back("m" + std::to_string(i));
+    for (int i = 0; i < 10; i++) {
+      const char *r1[] = {"user"}; const char *c1[] = {many[i].c_str()};
+      CHECK(lai_count_prompt_tokens(e, r1, c1, 1) > 0);
+    }
+    { const char *r1[] = {"user"}; const char *c1[] = {many[0].c_str()};
+      g_fake_template_calls = 0; gen3(r1, c1, 1); CHECK(g_fake_template_calls == 1); }
+    for (int i = 0; i < 10; i++) {
+      const char *r1[] = {"user"}; const char *c1[] = {many[i].c_str()};
+      CHECK(lai_count_prompt_tokens(e, r1, c1, 1) > 0);
+    }
+    { const char *r1[] = {"user"}; const char *c1[] = {many[9].c_str()};
+      g_fake_template_calls = 0; gen3(r1, c1, 1); CHECK(g_fake_template_calls == 0); }
+
+    // 10) counting concurrently with a running generation is safe (TSan run covers races),
+    //     and the running request is unaffected.
+    g_fake_eog_after = 100000;
+    CHECK(start(e, "long run", 30000) == LAI_OK);
+    std::thread counter([&] {
+      for (int i = 0; i < 200; i++) CHECK(lai_count_prompt_tokens(e, ra, ca, 3) == baseline_pt);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    counter.join();
+    lai_stop(e);
+    o = drain(e);
+    CHECK(o.result == LAI_OK && o.stopped == 1);
+    g_fake_template_calls = 0;
+    g_fake_eog_after = 5;
+    gen3(ra, ca, 3);                                                  // stop cleared the counts
+    CHECK(g_fake_template_calls == 1);
+    lai_free(e);
+    CHECK(g_fake_live_objects == 0);
+  }
+
   // ================= v0.4.2: llama.cpp v1.0.0 API differences =================
   {
     g_fake_seen_load_mode = LLAMA_LOAD_MODE_AUTO;

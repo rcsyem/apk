@@ -19,7 +19,13 @@ class ContextBuilder {
   }) async {
     if (turns.isEmpty) return turns;
     final n = turns.length;
-    Future<bool> fits(int start) async => (await count(turns.sublist(start))) <= budgetTokens;
+    // Each suffix is counted at most once: every count is a round trip to the
+    // native engine (chat template + tokenization), which delays the first token.
+    final counted = <int, int>{};
+    Future<bool> fits(int start) async {
+      final tokens = counted[start] ??= await count(turns.sublist(start));
+      return tokens <= budgetTokens;
+    }
 
     // Fast path: if the entire conversation already fits in budget, avoid binary search.
     if (await fits(0)) return turns;

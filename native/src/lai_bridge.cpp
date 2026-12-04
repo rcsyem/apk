@@ -25,6 +25,7 @@
 
 namespace {
 constexpr size_t kMaxQueue = 256;   // backpressure bound (pieces)
+constexpr size_t kPromptCacheMax = 8;  // ContextBuilder binary search needs ~log2(history) counts
 constexpr int kMaxCtx = 32768;
 constexpr int kMaxThreads = 64;
 constexpr int kMaxBatch = 512;
@@ -67,6 +68,21 @@ struct lai_engine {
   int result = LAI_OK;
   bool stopped = false;
   std::string error;
+
+  // Prompt-token cache (TTFT): lai_count_prompt_tokens() stores the tokens it
+  // computed so generate_impl() can reuse them instead of applying the chat
+  // template and tokenizing the same messages a second time. An entry is only
+  // reused when roles, contents AND the chat template text match exactly. The
+  // cache is one-shot: a generation start consumes it entirely (hit or miss),
+  // and lai_stop() / lai_free() invalidate it. Bounded to kPromptCacheMax entries.
+  struct PromptCacheEntry {
+    std::vector<std::string> roles;
+    std::vector<std::string> contents;
+    std::string tmpl;
+    std::vector<llama_token> toks;
+  };
+  std::mutex cache_mu;  // guards prompt_cache only; never held together with mu
+  std::deque<PromptCacheEntry> prompt_cache;
 
   ~lai_engine() {
     stop.store(true);
@@ -189,6 +205,50 @@ int apply_template(lai_engine *e, const std::vector<std::string> &roles,
   return LAI_OK;
 }
 
+// Text of the model's embedded chat template ("" if none). Part of the cache key.
+std::string template_text(lai_engine *e) {
+  const char *tmpl = llama_model_chat_template(e->model.get(), nullptr);
+  return tmpl ? std::string(tmpl) : std::string();
+}
+
+void prompt_cache_put(lai_engine *e, const std::vector<std::string> &roles,
+                      const std::vector<std::string> &contents, std::string tmpl,
+                      const std::vector<llama_token> &toks) {
+  std::lock_guard<std::mutex> lk(e->cache_mu);
+  for (auto it = e->prompt_cache.begin(); it != e->prompt_cache.end(); ++it) {
+    if (it->roles == roles && it->contents == contents && it->tmpl == tmpl) {
+      e->prompt_cache.erase(it);  // refresh: re-inserted as newest below
+      break;
+    }
+  }
+  if (e->prompt_cache.size() >= kPromptCacheMax) e->prompt_cache.pop_front();
+  e->prompt_cache.push_back({roles, contents, std::move(tmpl), toks});
+}
+
+// One-shot: returns true and moves the tokens out on an exact match; the whole
+// cache is cleared either way so no entry can outlive the request it was made for.
+bool prompt_cache_take(lai_engine *e, const std::vector<std::string> &roles,
+                       const std::vector<std::string> &contents, const std::string &tmpl,
+                       std::vector<llama_token> &out) {
+  std::lock_guard<std::mutex> lk(e->cache_mu);
+  bool hit = false;
+  for (auto &entry : e->prompt_cache) {
+    if (entry.roles == roles && entry.contents == contents && entry.tmpl == tmpl &&
+        !entry.toks.empty()) {
+      out = std::move(entry.toks);
+      hit = true;
+      break;
+    }
+  }
+  e->prompt_cache.clear();
+  return hit;
+}
+
+void prompt_cache_clear(lai_engine *e) {
+  std::lock_guard<std::mutex> lk(e->cache_mu);
+  e->prompt_cache.clear();
+}
+
 int tokenize(lai_engine *e, const std::string &text, std::vector<llama_token> &toks) {
   if (text.empty() || text.size() > (size_t)INT32_MAX) return LAI_ERR_TOKENIZE;
   int32_t n = llama_tokenize(e->vocab, text.c_str(), (int32_t)text.size(), nullptr, 0,
@@ -269,15 +329,16 @@ void fill_batch(llama_batch &b, const llama_token *t, int n, llama_pos pos0, boo
 int generate_impl(lai_engine *e, const std::vector<std::string> &roles,
                   const std::vector<std::string> &contents, float temperature,
                   int max_new, Emitter &em, std::string &err) {
-  std::string prompt;
-  int rc = apply_template(e, roles, contents, prompt, err);
-  if (rc != LAI_OK) return rc;
-
   std::vector<llama_token> toks;
-  rc = tokenize(e, prompt, toks);
-  if (rc != LAI_OK) {
-    err = "tokenize failed";
-    return rc;
+  if (!prompt_cache_take(e, roles, contents, template_text(e), toks)) {
+    std::string prompt;
+    int rc = apply_template(e, roles, contents, prompt, err);
+    if (rc != LAI_OK) return rc;
+    rc = tokenize(e, prompt, toks);
+    if (rc != LAI_OK) {
+      err = "tokenize failed";
+      return rc;
+    }
   }
   const int total = (int)toks.size();
   e->prompt_tokens.store(total);
@@ -548,6 +609,7 @@ void lai_stop(lai_engine *e) {
     e->stop.store(true);
     { std::lock_guard<std::mutex> lk(e->mu); }  // avoid lost wakeup
     e->cv.notify_all();
+    prompt_cache_clear(e);  // a stopped request must not leave tokens behind
   } catch (...) {
   }
 }
@@ -566,10 +628,12 @@ int lai_count_prompt_tokens(lai_engine *e, const char **roles, const char **cont
     std::vector<std::string> r, c;
     std::string verr;
     if (validate_messages(roles, contents, n, r, c, verr) != LAI_OK) return -1;
+    std::string tmpl = template_text(e);
     std::string p, err;
     if (apply_template(e, r, c, p, err) != LAI_OK) return -1;
     std::vector<llama_token> t;
     if (tokenize(e, p, t) != LAI_OK) return -1;
+    prompt_cache_put(e, r, c, std::move(tmpl), t);
     return (int)t.size();
   } catch (...) {
     return -1;

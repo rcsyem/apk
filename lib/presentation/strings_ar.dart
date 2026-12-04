@@ -105,6 +105,9 @@ class S {
   static const appVersionName = 'الإصدار v0.4.10';
   static const aboutAppDescription =
       'بسيط — مساعد ذكاء اصطناعي يعمل محلياً على جهازك.\n\nتم بناء وتطوير هذا التطبيق من قبل الباحث الأمني رفيق مجلي.';
+  // Android back navigation
+  static const pressBackAgainToExit = 'اضغط مرة أخرى للخروج من التطبيق';
+
   static const developerCredit =
       'تم بناء وتطوير هذا التطبيق من قبل الباحث الأمني رفيق مجلي.';
 }

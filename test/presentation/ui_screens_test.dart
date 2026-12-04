@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -274,6 +275,116 @@ void main() {
 
       await f;
       expect(env.chat.messages.last.status, MessageStatus.complete);
+    });
+  });
+  group('Android back navigation (PopScope)', () {
+    late TestEnv env;
+    late int exitCalls;
+    late DateTime now;
+
+    setUp(() async {
+      env = await TestEnv.create();
+      exitCalls = 0;
+      now = DateTime(2026, 12, 4, 12);
+    });
+
+    tearDown(() async {
+      await env.dispose();
+    });
+
+    Future<void> pumpNav(WidgetTester tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async {
+        if (call.method == 'SystemNavigator.pop') exitCalls++;
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.pumpWidget(createTestApp(env, MainNavigationScreen(clock: () => now)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    int selectedTab(WidgetTester tester) =>
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex;
+
+    Future<void> tapTab(WidgetTester tester, String label) async {
+      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text(label)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    Future<void> pressBack(WidgetTester tester) async {
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWidgets('back returns through the visited tabs, then stays on Home', (tester) async {
+      await pumpNav(tester);
+      await tapTab(tester, S.chat);
+      await tapTab(tester, S.settings);
+      expect(selectedTab(tester), 3);
+
+      await pressBack(tester);
+      expect(selectedTab(tester), 1); // Settings -> Chat
+      await pressBack(tester);
+      expect(selectedTab(tester), 0); // Chat -> Home
+      await pressBack(tester);
+      expect(selectedTab(tester), 0); // first press on Home: warn, do not exit
+      expect(find.text(S.pressBackAgainToExit), findsOneWidget);
+      expect(exitCalls, 0);
+    });
+
+    testWidgets('back from Conversations returns to the tab it was opened from', (tester) async {
+      await pumpNav(tester);
+      await tapTab(tester, S.settings);
+      await tapTab(tester, S.conversations);
+      await pressBack(tester);
+      expect(selectedTab(tester), 3);
+      expect(exitCalls, 0);
+    });
+
+    testWidgets('choosing Home resets the history: back on Home never jumps to a tab', (tester) async {
+      await pumpNav(tester);
+      await tapTab(tester, S.chat);
+      await tapTab(tester, S.home);
+      await pressBack(tester);
+      expect(selectedTab(tester), 0);
+      expect(find.text(S.pressBackAgainToExit), findsOneWidget);
+      expect(exitCalls, 0);
+    });
+
+    testWidgets('two presses on Home within 2 seconds exit the app', (tester) async {
+      await pumpNav(tester);
+      await pressBack(tester);
+      expect(exitCalls, 0);
+      now = now.add(const Duration(milliseconds: 1500));
+      await pressBack(tester);
+      expect(exitCalls, 1);
+    });
+
+    testWidgets('a second press after more than 2 seconds only warns again', (tester) async {
+      await pumpNav(tester);
+      await pressBack(tester);
+      now = now.add(const Duration(seconds: 3));
+      await pressBack(tester);
+      expect(exitCalls, 0);
+      expect(find.text(S.pressBackAgainToExit), findsOneWidget);
+      now = now.add(const Duration(seconds: 1));
+      await pressBack(tester);
+      expect(exitCalls, 1);
+    });
+
+    testWidgets('back during a generation only switches tabs and never stops it', (tester) async {
+      await pumpNav(tester);
+      env.chat.setGeneratingForTesting(true);
+      await tapTab(tester, S.chat);
+      await tapTab(tester, S.settings);
+      await pressBack(tester);
+      await pressBack(tester);
+      await pressBack(tester); // on Home: warning only
+      expect(env.chat.generating, isTrue);
+      expect(env.engine.log.contains('stop'), isFalse);
+      expect(exitCalls, 0);
+      env.chat.setGeneratingForTesting(false);
     });
   });
 }
