@@ -6,6 +6,17 @@ import 'package:local_ai_assistant/engine/inference_engine.dart';
 import 'package:local_ai_assistant/presentation/strings_ar.dart';
 import '../helpers/fakes.dart';
 
+/// Waits for [cond] instead of a fixed delay, so timing tests do not depend
+/// on machine load.
+Future<void> _until(bool Function() cond,
+    {Duration timeout = const Duration(seconds: 5)}) async {
+  final sw = Stopwatch()..start();
+  while (!cond()) {
+    if (sw.elapsed > timeout) throw TestFailure('condition not met in $timeout');
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+  }
+}
+
 void main() {
   late TestEnv env;
   setUp(() async => env = await TestEnv.create());
@@ -159,7 +170,7 @@ void main() {
       env.engine.script = List.generate(100, (i) => 'نص$i ');
       env.engine.pieceDelay = const Duration(milliseconds: 20);
       final f = env.chat.send('توليد');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await _until(() => env.chat.generating);
 
       final deletedSingle = await env.chat.delete(env.chat.current!);
       expect(deletedSingle, isFalse);
@@ -226,9 +237,12 @@ void main() {
     test('2. ظهور حالة generating أثناء البث واختفاؤها بعد الاكتمال', () async {
       await env.models.ensureLoaded();
       env.engine.script = ['رمز 1 ', 'رمز 2 ', 'رمز 3 '];
-      env.engine.pieceDelay = const Duration(milliseconds: 10);
+      env.engine.pieceDelay = const Duration(milliseconds: 30);
       final f = env.chat.send('سؤال');
-      await Future<void>.delayed(const Duration(milliseconds: 15));
+      await _until(() =>
+          env.chat.generating &&
+          env.chat.messages.isNotEmpty &&
+          env.chat.messages.last.status == MessageStatus.generating);
       expect(env.chat.generating, isTrue);
       expect(env.chat.messages.last.status, MessageStatus.generating);
       await f;
@@ -246,10 +260,13 @@ void main() {
 
     test('4. الإيقاف اليدوي يحفظ النص الجزئي ويأخذ حالة interrupted', () async {
       await env.models.ensureLoaded();
-      env.engine.script = ['كلمة1 ', 'كلمة2 ', 'كلمة3 ', 'كلمة4 '];
+      env.engine.script = List.generate(100, (i) => 'كلمة$i ');
       env.engine.pieceDelay = const Duration(milliseconds: 20);
       final f = env.chat.send('سؤال');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await _until(() =>
+          env.chat.generating &&
+          env.chat.messages.isNotEmpty &&
+          env.chat.messages.last.content.isNotEmpty);
       await env.chat.stop();
       await f;
       expect(env.chat.messages.last.status, MessageStatus.interrupted);
@@ -261,7 +278,10 @@ void main() {
       env.engine.script = List.generate(100, (i) => 'أول ');
       env.engine.pieceDelay = const Duration(milliseconds: 10);
       final f1 = env.chat.send('الطلب الأول');
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await _until(() =>
+          env.chat.generating &&
+          env.chat.messages.isNotEmpty &&
+          env.chat.messages.last.content.isNotEmpty);
       await env.chat.stop();
       await f1;
       expect(env.chat.messages.last.status, MessageStatus.interrupted);
