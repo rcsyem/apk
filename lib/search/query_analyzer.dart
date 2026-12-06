@@ -1,21 +1,25 @@
 import '../engine/inference_engine.dart';
+import 'query_privacy.dart';
 
 typedef LocalGenerate = Stream<String> Function(
     List<ChatTurn> turns, GenerationParams params);
 
 class AnalyzedQuery {
   const AnalyzedQuery(this.text,
-      {required this.sensitive, required this.usedFallback});
+      {required this.privacy, required this.usedFallback});
 
-  /// The ONLY text that will leave the device.
+  /// The ONLY text that may leave the device (after the privacy gate).
   final String text;
 
-  /// True when the query may reveal personal data; the UI must ask first.
-  final bool sensitive;
+  /// Deterministic + conservative assessment of [text] (query_privacy.dart).
+  final PrivacyAssessment privacy;
 
-  /// True when the local model output was unusable and the conservative
-  /// keyword fallback produced [text].
+  /// True when the local model output was unusable or the analysis failed and
+  /// the keyword fallback produced [text]. Such a query is never auto-sent.
   final bool usedFallback;
+
+  /// Fail-closed: the user must review (and may edit) before anything is sent.
+  bool get needsReview => usedFallback || privacy.needsReview;
 }
 
 /// Turns the current question into a short standalone search query using the
@@ -41,7 +45,8 @@ class QueryAnalyzer {
       'أو أي معلومة شخصية. اكتب الاستعلام فقط في سطر واحد دون شرح أو علامات تنصيص.';
 
   Future<AnalyzedQuery?> analyze(String question,
-      {String? previousTurn}) async {
+      {String? previousTurn,
+      Iterable<String> earlierUserTexts = const []}) async {
     final q = question.trim();
     if (q.isEmpty) return null;
     final ctx = previousTurn == null ? '' : _clipContext(previousTurn);
@@ -66,12 +71,31 @@ class QueryAnalyzer {
     final fromModel = sanitize(raw);
     if (fromModel.isNotEmpty) {
       return AnalyzedQuery(fromModel,
-          sensitive: looksSensitive(raw) || looksSensitive(fromModel),
+          privacy: QueryPrivacy.assess(fromModel,
+              question: q,
+              previousTurn: ctx,
+              rawModelOutput: raw,
+              earlierUserTexts: earlierUserTexts),
           usedFallback: false);
     }
-    final fb = fallback(q);
+    return fallbackQuery(q,
+        earlierUserTexts: earlierUserTexts, analysisFailed: false);
+  }
+
+  /// Keyword fallback, always marked for review. Used when the model output is
+  /// unusable ([analysisFailed] false) or the engine refused the call (true).
+  static AnalyzedQuery? fallbackQuery(String question,
+      {Iterable<String> earlierUserTexts = const [],
+      required bool analysisFailed}) {
+    final fb = fallback(question);
     if (fb.isEmpty) return null;
-    return AnalyzedQuery(fb, sensitive: looksSensitive(q), usedFallback: true);
+    return AnalyzedQuery(fb,
+        privacy: QueryPrivacy.assess(fb,
+            question: question,
+            earlierUserTexts: earlierUserTexts,
+            usedFallback: true,
+            analysisFailed: analysisFailed),
+        usedFallback: true);
   }
 
   static String _clipContext(String s) {
@@ -79,25 +103,10 @@ class QueryAnalyzer {
     return t.length <= 240 ? t : t.substring(t.length - 240);
   }
 
-  static final _url = RegExp(r'(https?://|www\.)\S+', caseSensitive: false);
-  static final _email = RegExp(r'\S+@\S+');
-  static final _longDigits = RegExp(r'[0-9٠-٩][0-9٠-٩\s\-]{5,}[0-9٠-٩]');
-  static final _phoneLike = RegExp(r'\+?[0-9٠-٩][0-9٠-٩\s\-()]{6,}');
-
-  /// Something that may identify a person or account: e-mail, phone-like or
-  /// long number sequence, URL, or an explicit "my name/number/address".
-  static bool looksSensitive(String s) {
-    if (_email.hasMatch(s) ||
-        _url.hasMatch(s) ||
-        _phoneLike.hasMatch(s) ||
-        _longDigits.hasMatch(s)) {
-      return true;
-    }
-    return RegExp(
-            r'(اسمي|رقمي|رقم هاتفي|هاتفي|عنواني|بريدي|كلمة المرور|كلمة السر|رقم الحساب|حسابي|بطاقتي|رقم الهوية|my name|password)',
-            caseSensitive: false)
-        .hasMatch(s);
-  }
+  /// Pattern-level check kept for callers/tests; the full gate is
+  /// [QueryPrivacy.assess].
+  static bool looksSensitive(String s) =>
+      QueryPrivacy.patternSignals(s).isNotEmpty;
 
   /// One line, no URLs/e-mails/long numbers, letters/digits/spaces only,
   /// at most [maxWords] words and [maxChars] characters.
@@ -110,11 +119,7 @@ class QueryAnalyzer {
         RegExp(r'^(الاستعلام|استعلام البحث|كلمات البحث|query)\s*[:：]\s*',
             caseSensitive: false),
         '');
-    line = line
-        .replaceAll(_url, ' ')
-        .replaceAll(_email, ' ')
-        .replaceAll(_longDigits, ' ')
-        .replaceAll(_phoneLike, ' ');
+    line = QueryPrivacy.redact(line);
     // Keep letters (any script), combining marks, digits and spaces.
     line = line.replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}\s]', unicode: true), ' ');
     final words = line
@@ -200,12 +205,7 @@ class QueryAnalyzer {
 
   /// Conservative keyword fallback built ONLY from the current question.
   static String fallback(String question) {
-    final stripped = question
-        .replaceAll(_url, ' ')
-        .replaceAll(_email, ' ')
-        .replaceAll(_longDigits, ' ')
-        .replaceAll(_phoneLike, ' ')
-        .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}\s]', unicode: true), ' ');
+    final stripped = QueryPrivacy.redact(question).replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}\s]', unicode: true), ' ');
     final words = stripped
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty && !_stop.contains(w) && w.length > 1)

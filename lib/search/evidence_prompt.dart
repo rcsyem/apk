@@ -67,6 +67,10 @@ class EvidencePrompt {
   static String failedBlock(String providerNameAr, String reasonAr) =>
       '$markerتعذّر البحث في $providerNameAr ($reasonAr)؛ هذه إجابة محلية وليست مبنية على بحث ناجح.';
 
+  /// The query needed review but no reviewer was available: nothing was sent.
+  static String notSentBlock() =>
+      '$markerلم تُرسل كلمات البحث لأنها تحتاج مراجعتك قبل الإرسال؛ هذه إجابة محلية.';
+
   static String skippedBlock() =>
       '$markerأُلغي البحث الخارجي بطلبك؛ هذه إجابة محلية.';
 

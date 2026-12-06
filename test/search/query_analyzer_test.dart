@@ -55,7 +55,7 @@ void main() {
           previousTurn: 'سياق سابق');
       expect(q!.text, 'الأهرامات المصرية');
       expect(q.usedFallback, isFalse);
-      expect(q.sensitive, isFalse);
+      expect(q.needsReview, isFalse);
       expect(calls.single.first.role, ChatRole.system);
       expect(calls.single.last.content, contains('متى بُنيت أهرامات الجيزة؟'));
       expect(used!.maxNewTokens, 24);
@@ -66,13 +66,14 @@ void main() {
       final q = await a.analyze('ما هي عاصمة اليابان؟');
       expect(q!.text, 'عاصمة اليابان');
       expect(q.usedFallback, isTrue);
+      expect(q.needsReview, isTrue); // never auto-sent
     });
 
     test('sensitive model output is flagged for confirmation', () async {
       final a = QueryAnalyzer(
           (_, __) => Stream.fromIterable(['هاتف 0555123456 أحمد']));
       final q = await a.analyze('ابحث عن رقم 0555123456');
-      expect(q!.sensitive, isTrue);
+      expect(q!.needsReview, isTrue);
       expect(q.text, isNot(contains('0555')));
     });
   });

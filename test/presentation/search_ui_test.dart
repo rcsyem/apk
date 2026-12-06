@@ -10,6 +10,7 @@ import 'package:local_ai_assistant/presentation/strings_ar.dart';
 import 'package:local_ai_assistant/search/byok/api_key_store.dart';
 import 'package:local_ai_assistant/search/byok/byok_provider.dart';
 import 'package:local_ai_assistant/search/evidence_prompt.dart';
+import 'package:local_ai_assistant/search/query_privacy.dart';
 import 'package:local_ai_assistant/search/search_coordinator.dart';
 import 'package:local_ai_assistant/search/search_models.dart';
 import 'package:local_ai_assistant/application/app_settings.dart';
@@ -72,6 +73,36 @@ void main() {
       await settle(tester);
       expect(env.chat.searchArmed, isFalse);
       expect(env.settings.searchNoticeAcknowledged, isFalse);
+    });
+
+    testWidgets('review dialog shows reasons, allows editing, returns the edit',
+        (tester) async {
+      await tester.pumpWidget(createTestApp(env, const ChatScreen()));
+      await settle(tester);
+      final review = env.chat.reviewQuery;
+      expect(review, isNotNull); // the chat screen installs the reviewer
+      String? result = 'unset';
+      review!(const QueryReviewRequest(
+              query: 'مرض خالد',
+              reasonsAr: ['يتعلق النص بشخص من محيطك وليس بموضوع عام'],
+              providerNameAr: 'ويكيبيديا العربية'))
+          .then((v) => result = v);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('queryReviewDialog')), findsOneWidget);
+      expect(find.textContaining('شخص من محيطك'), findsOneWidget);
+      expect(find.textContaining('لا يستطيع اكتشاف كل معلومة'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('queryReviewField')), 'أمراض شائعة');
+      await tester.tap(find.byKey(const Key('queryReviewSend')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(result, 'أمراض شائعة');
+
+      review(const QueryReviewRequest(
+              query: 'x', reasonsAr: [], providerNameAr: 'ويكيبيديا العربية'))
+          .then((v) => result = v);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text(S.searchKeepLocal));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(result, isNull);
     });
 
     testWidgets('global switch off hides 🌐', (tester) async {

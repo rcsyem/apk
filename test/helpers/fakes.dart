@@ -49,6 +49,9 @@ class FakeEngine implements InferenceEngine {
   Object? failLoadWith;
   bool throwAfterFirstPiece = false;
 
+  /// The next generate() call throws this before yielding (one-shot).
+  EngineException? failNextWith;
+
   /// When set, generate() enters the generating state and then waits for this
   /// to complete before yielding anything (lets tests observe "generating").
   Completer<void>? hold;
@@ -95,6 +98,11 @@ class FakeEngine implements InferenceEngine {
     log.add('generate:${turns.length}');
     lastTurns = turns;
     turnsLog.add(turns);
+    final fail = failNextWith;
+    if (fail != null) {
+      failNextWith = null;
+      throw fail;
+    }
     final script = scriptQueue.isNotEmpty ? scriptQueue.removeAt(0) : this.script;
     _stopFlag = false;
     _set(EngineState.generating);

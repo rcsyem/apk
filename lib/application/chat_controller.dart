@@ -8,6 +8,8 @@ import '../engine/inference_engine.dart';
 import '../models/model_manager.dart';
 import '../presentation/strings_ar.dart';
 import '../search/evidence_prompt.dart';
+import '../search/query_analyzer.dart';
+import '../search/query_privacy.dart';
 import '../search/search_coordinator.dart';
 import '../search/search_models.dart';
 import 'app_settings.dart';
@@ -51,9 +53,11 @@ class ChatController extends ChangeNotifier {
   String? searchQuery; // the derived query, shown to the user while searching
   SearchCancelToken? _searchCancel;
 
-  /// Asked before a query that may reveal personal data leaves the device.
-  /// Returning false (or no callback) keeps the answer local.
-  Future<bool> Function(String query)? confirmSensitiveQuery;
+  /// Asked before a doubtful query leaves the device (possible personal data,
+  /// words carried over from an earlier reply, or a failed/unusable local
+  /// analysis). Returns the approved (possibly edited) query, or null to keep
+  /// the answer local. Fail-closed: with no reviewer, nothing is sent.
+  Future<String?> Function(QueryReviewRequest request)? reviewQuery;
 
   /// External search can be offered at all (connector wired + global switch on).
   bool get searchAvailable => _search != null && _settings.webSearchEnabled;
@@ -390,7 +394,7 @@ class ChatController extends ChangeNotifier {
     await _engine.stop();
   }
 
-  /// Analyse locally -> (confirm if sensitive) -> search. Never throws; any
+  /// Analyse locally -> privacy gate (review if doubtful) -> search. Never throws; any
   /// failure yields a note and the local answer proceeds (spec §11).
   Future<({SearchOutcome? outcome, String block})> _runSearch(
       SearchCoordinator search, String question, List<ChatTurn> history) async {
@@ -408,24 +412,41 @@ class ChatController extends ChangeNotifier {
           break;
         }
       }
-      final analyzed = await search.analyze(question, previousTurn: previous);
+      // Earlier user messages are read locally only to recognise personal terms
+      // the user disclosed (e.g. «اسمي ...»); they are never sent.
+      final earlierUser = [
+        for (var i = 0; i < history.length - 1; i++)
+          if (history[i].role == ChatRole.user) history[i].content
+      ];
+      final analyzed = await search.analyze(question,
+          previousTurn: previous, earlierUserTexts: earlierUser);
       if (_stopRequested) {
         return (outcome: null, block: failed(SearchCoordinator.reasonAr(SearchException(SearchFailureKind.cancelled))));
       }
       if (analyzed == null) return (outcome: null, block: failed(S.searchNoQuery));
-      searchQuery = analyzed.text;
-      if (analyzed.sensitive) {
+      var query = analyzed.text;
+      searchQuery = query;
+      if (analyzed.needsReview) {
+        final cb = reviewQuery;
+        if (cb == null) return (outcome: null, block: EvidencePrompt.notSentBlock());
         searchPhase = SearchPhase.awaitingConfirmation;
         notifyListeners();
-        final cb = confirmSensitiveQuery;
-        final ok = cb != null && await cb(analyzed.text);
-        if (!ok || _stopRequested) return (outcome: null, block: EvidencePrompt.skippedBlock());
+        final approved = await cb(QueryReviewRequest(
+            query: query, reasonsAr: analyzed.privacy.reasonsAr, providerNameAr: provider));
+        if (_stopRequested) {
+          return (outcome: null, block: failed(SearchCoordinator.reasonAr(SearchException(SearchFailureKind.cancelled))));
+        }
+        if (approved == null) return (outcome: null, block: EvidencePrompt.skippedBlock());
+        // The user's edit is still redacted (e-mails, URLs, long numbers).
+        query = QueryAnalyzer.sanitize(approved);
+        if (query.isEmpty) return (outcome: null, block: EvidencePrompt.skippedBlock());
+        searchQuery = query;
       }
       searchPhase = SearchPhase.searching;
       notifyListeners();
       final token = SearchCancelToken();
       _searchCancel = token;
-      final outcome = await search.run(analyzed.text, cancel: token);
+      final outcome = await search.run(query, cancel: token);
       switch (outcome.kind) {
         case SearchOutcomeKind.results:
           return (outcome: outcome, block: EvidencePrompt.resultsBlock(outcome));

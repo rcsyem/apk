@@ -5,6 +5,7 @@ import 'package:local_ai_assistant/data/models.dart';
 import 'package:local_ai_assistant/engine/inference_engine.dart';
 import 'package:local_ai_assistant/search/evidence_prompt.dart';
 import 'package:local_ai_assistant/search/query_analyzer.dart';
+import 'package:local_ai_assistant/search/query_privacy.dart';
 import 'package:local_ai_assistant/search/search_coordinator.dart';
 import 'package:local_ai_assistant/search/search_models.dart';
 import '../helpers/fake_search.dart';
@@ -103,9 +104,9 @@ void main() {
       'a query that may reveal personal data needs confirmation; declining keeps it local',
       () async {
     String? asked;
-    env.chat.confirmSensitiveQuery = (q) async {
-      asked = q;
-      return false;
+    env.chat.reviewQuery = (r) async {
+      asked = r.query;
+      return null;
     };
     env.engine.scriptQueue.add(['رقم 0555123456 أحمد']);
     env.chat.setSearchArmed(true);
@@ -115,7 +116,7 @@ void main() {
     expect(EvidencePrompt.parse(lastAssistant().content).block!.header,
         contains('بطلبك'));
 
-    env.chat.confirmSensitiveQuery = (_) async => true;
+    env.chat.reviewQuery = (r) async => r.query;
     env.engine.scriptQueue.add(['رقم 0555123456 أحمد']);
     env.chat.setSearchArmed(true);
     await env.chat.send('ابحث عن صاحب الرقم 0555123456');
@@ -169,5 +170,84 @@ void main() {
     expect(p.body, 'مرحبا بك');
     expect(p.block!.sources, isEmpty);
     expect(p.block!.header, contains('لا يتسع السياق'));
+  });
+
+  group('privacy gate (fail-closed)', () {
+    test('no reviewer: a doubtful query is not sent and the answer is local',
+        () async {
+      env.chat.reviewQuery = null;
+      env.engine.scriptQueue.add(['هاتف 0555123456 أحمد']);
+      env.chat.setSearchArmed(true);
+      await env.chat.send('ابحث عن صاحب الرقم 0555123456');
+      expect(conn.queries, isEmpty);
+      final p = EvidencePrompt.parse(lastAssistant().content);
+      expect(p.block!.header, contains('لم تُرسل'));
+      expect(p.body, 'مرحبا بك');
+    });
+
+    test('unusable analysis is shown for review, never sent silently',
+        () async {
+      QueryReviewRequest? seen;
+      env.chat.reviewQuery = (r) async {
+        seen = r;
+        return null;
+      };
+      env.engine.scriptQueue.add(['...']); // unusable model output
+      env.chat.setSearchArmed(true);
+      await env.chat.send('ما هي عاصمة اليابان؟');
+      expect(conn.queries, isEmpty);
+      expect(seen!.query, 'عاصمة اليابان');
+      expect(seen!.reasonsAr.join(), contains('لم يستطع النموذج'));
+    });
+
+    test('engine failure during analysis is reviewed, not auto-sent', () async {
+      QueryReviewRequest? seen;
+      env.chat.reviewQuery = (r) async {
+        seen = r;
+        return null;
+      };
+      env.engine.failNextWith = EngineException(EngineErrorCode.busy);
+      env.chat.setSearchArmed(true);
+      await env.chat.send('ما هي عاصمة اليابان؟');
+      expect(conn.queries, isEmpty);
+      expect(seen, isNotNull);
+      expect(seen!.reasonsAr.join(), contains('تعذّر التحليل'));
+    });
+
+    test('the user can edit the query; only the edited, redacted text leaves',
+        () async {
+      env.chat.reviewQuery = (r) async => 'تاريخ الرياض a@b.com 0555123456';
+      env.engine.scriptQueue.add(['عنواني في الرياض']);
+      env.chat.setSearchArmed(true);
+      await env.chat.send('عنواني في الرياض، ما تاريخها؟');
+      expect(conn.queries, ['تاريخ الرياض']);
+    });
+
+    test('a name disclosed earlier in the chat triggers review', () async {
+      await env.chat.send('اسمي سارة الخطيب');
+      var asked = 0;
+      env.chat.reviewQuery = (r) async {
+        asked++;
+        return null;
+      };
+      env.engine.scriptQueue.add(['سارة الخطيب']);
+      env.chat.setSearchArmed(true);
+      await env.chat.send('من هي سارة الخطيب؟');
+      expect(asked, 1);
+      expect(conn.queries, isEmpty);
+    });
+
+    test('a clean topic query is sent without asking', () async {
+      var asked = 0;
+      env.chat.reviewQuery = (r) async {
+        asked++;
+        return r.query;
+      };
+      env.engine.scriptQueue.add(['عاصمة مصر']);
+      env.chat.setSearchArmed(true);
+      await env.chat.send('ما عاصمة مصر؟');
+      expect(asked, 0);
+      expect(conn.queries, ['عاصمة مصر']);
+    });
   });
 }

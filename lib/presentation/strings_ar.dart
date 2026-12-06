@@ -132,8 +132,10 @@ class S {
       'سيصل إلى ويكيبيديا أيضاً عنوان IP الخاص بك ووقت الطلب واسم التطبيق.\n\n'
       'لا تُرسل المحادثة أو سجلها أو ملفاتك، وتبقى صياغة الإجابة على جهازك. يمكنك إيقاف البحث الخارجي من الإعدادات.';
   static const searchNoticeAccept = 'موافق، تابِع';
-  static const searchSensitiveTitle = 'كلمات البحث قد تكشف معلومة شخصية';
-  static const searchSensitiveBody = 'سيُرسل هذا النص إلى ويكيبيديا العربية:';
+  static const searchReviewTitle = 'راجع كلمات البحث قبل إرسالها';
+  static const searchReviewBodyPrefix = 'لن يُرسل إلا هذا النص، ويمكنك تعديله قبل إرساله إلى';
+  static const searchReviewLimitNote =
+      'يحذف التطبيق البريد والروابط والأرقام الطويلة تلقائياً، لكنه لا يستطيع اكتشاف كل معلومة شخصية؛ احذف أي اسم أو تفصيل خاص.';
   static const searchSendAnyway = 'إرسال';
   static const searchKeepLocal = 'إجابة محلية فقط';
   static const sources = 'المصادر';

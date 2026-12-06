@@ -1,3 +1,5 @@
+import '../../search/query_analyzer.dart';
+import '../../search/query_privacy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -36,33 +38,63 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _controller = context.read<ChatController>();
-    _controller!.confirmSensitiveQuery = _confirmSensitiveQuery;
+    _controller!.reviewQuery = _reviewQuery;
   }
 
-  /// Shown only when the derived query may reveal personal data (spec §3).
-  Future<bool> _confirmSensitiveQuery(String query) async {
-    if (!mounted) return false;
-    final ok = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text(S.searchSensitiveTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(S.searchSensitiveBody),
-            const SizedBox(height: 8),
-            SelectableText('«$query»', style: const TextStyle(fontWeight: FontWeight.bold)),
+  /// Shown when the derived query needs review (possible personal data,
+  /// words from an earlier reply, or a failed local analysis). The user can
+  /// edit the text; only the approved text is sent. Null keeps it local.
+  Future<String?> _reviewQuery(QueryReviewRequest r) async {
+    if (!mounted) return null;
+    final field = TextEditingController(text: r.query);
+    try {
+      return await showDialog<String?>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          key: const Key('queryReviewDialog'),
+          title: const Text(S.searchReviewTitle),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final reason in r.reasonsAr)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text('• $reason'),
+                  ),
+                const SizedBox(height: 8),
+                Text('${S.searchReviewBodyPrefix} ${r.providerNameAr}:'),
+                const SizedBox(height: 6),
+                TextField(
+                  key: const Key('queryReviewField'),
+                  controller: field,
+                  maxLength: QueryAnalyzer.maxChars,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                      isDense: true, border: OutlineInputBorder()),
+                ),
+                Text(S.searchReviewLimitNote,
+                    style: Theme.of(ctx).textTheme.bodySmall),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, null),
+                child: const Text(S.searchKeepLocal)),
+            FilledButton(
+                key: const Key('queryReviewSend'),
+                onPressed: () => Navigator.pop(ctx, field.text),
+                child: const Text(S.searchSendAnyway)),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text(S.searchKeepLocal)),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text(S.searchSendAnyway)),
-        ],
-      ),
-    );
-    return ok ?? false;
+      );
+    } finally {
+      field.dispose();
+    }
   }
 
   /// 🌐 toggles external search for the next message only. The first time,
@@ -115,8 +147,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
-    if (_controller?.confirmSensitiveQuery == _confirmSensitiveQuery) {
-      _controller?.confirmSensitiveQuery = null;
+    if (_controller?.reviewQuery == _reviewQuery) {
+      _controller?.reviewQuery = null;
     }
     _input.dispose();
     _scroll.dispose();

@@ -52,18 +52,18 @@ class SearchCoordinator {
 
   SearchConnector get connector => _router.active;
 
-  /// Local analysis. Falls back to keywords from the current question only
-  /// when the model output is unusable or the engine refuses the extra call.
+  /// Local analysis. When the model output is unusable or the engine refuses
+  /// the extra call, keywords from the current question are proposed instead,
+  /// marked [AnalyzedQuery.needsReview] so they are never sent automatically.
   Future<AnalyzedQuery?> analyze(String question,
-      {String? previousTurn}) async {
+      {String? previousTurn,
+      Iterable<String> earlierUserTexts = const []}) async {
     try {
-      return await analyzer.analyze(question, previousTurn: previousTurn);
+      return await analyzer.analyze(question,
+          previousTurn: previousTurn, earlierUserTexts: earlierUserTexts);
     } on EngineException {
-      final fb = QueryAnalyzer.fallback(question);
-      if (fb.isEmpty) return null;
-      return AnalyzedQuery(fb,
-          sensitive: QueryAnalyzer.looksSensitive(question),
-          usedFallback: true);
+      return QueryAnalyzer.fallbackQuery(question,
+          earlierUserTexts: earlierUserTexts, analysisFailed: true);
     }
   }
 
