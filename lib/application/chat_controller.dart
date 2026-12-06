@@ -7,6 +7,7 @@ import '../data/models.dart';
 import '../engine/inference_engine.dart';
 import '../models/model_manager.dart';
 import '../presentation/strings_ar.dart';
+import '../search/evidence_guard.dart';
 import '../search/evidence_prompt.dart';
 import '../search/query_analyzer.dart';
 import '../search/query_privacy.dart';
@@ -285,6 +286,7 @@ class ChatController extends ChangeNotifier {
     String? failure;
 
     String? sourceBlock;
+    var usedEvidence = const <Evidence>[];
 
     try {
       final history = messages
@@ -308,12 +310,15 @@ class ChatController extends ChangeNotifier {
       var evidence = outcome?.evidence ?? const <Evidence>[];
       late List<ChatTurn> turns;
       while (true) {
-        final sys = evidence.isEmpty ? null : EvidencePrompt.systemTurn(evidence, outcome!.providerNameAr);
+        final ev = evidence;
+        List<ChatTurn> build(List<ChatTurn> ts) => ev.isEmpty
+            ? ts
+            : EvidencePrompt.withEvidence(ts, ev, outcome!.providerNameAr);
         try {
           final fitted = await ContextBuilder.fit(history,
               budgetTokens: budget,
-              count: sys == null ? _engine.countPromptTokens : (ts) => _engine.countPromptTokens([sys, ...ts]));
-          turns = sys == null ? fitted : [sys, ...fitted];
+              count: ev.isEmpty ? _engine.countPromptTokens : (ts) => _engine.countPromptTokens(build(ts)));
+          turns = build(fitted);
           break;
         } on ContextTooSmallException {
           if (evidence.isEmpty) rethrow;
@@ -325,6 +330,7 @@ class ChatController extends ChangeNotifier {
                   SearchOutcome.results(outcome!.query!, evidence, outcome.providerNameAr));
         }
       }
+      usedEvidence = evidence;
       searchPhase = useSearch ? SearchPhase.answering : SearchPhase.idle;
       notifyListeners();
       final params = GenerationParams(temperature: _settings.temperature, maxNewTokens: maxNew);
@@ -360,6 +366,13 @@ class ChatController extends ChangeNotifier {
       _searchCancel = null;
       searchPhase = SearchPhase.idle;
       searchQuery = null;
+      if (content.isNotEmpty && usedEvidence.isNotEmpty) {
+        // Post-check: drop echoed evidence framing and links that are not
+        // one of the cited sources before the answer is saved.
+        content = EvidenceGuard.checkAnswer(content,
+            allowed: [for (final e in usedEvidence) e.url]);
+        _replace(placeholder.id, content);
+      }
       if (content.isNotEmpty && sourceBlock != null) {
         content = EvidencePrompt.append(content, sourceBlock);
         _replace(placeholder.id, content);

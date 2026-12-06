@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../engine/inference_engine.dart';
+import 'evidence_guard.dart';
 import 'network_policy.dart';
 import 'query_analyzer.dart';
 import 'result_processor.dart';
@@ -119,7 +120,9 @@ class SearchCoordinator {
           }
         }
       }
-      final clean = ResultProcessor.processEvidence(evidence, policy: policy);
+      // Untrusted page text is screened before it can reach the local model.
+      final clean = EvidenceGuard.screen(
+          ResultProcessor.processEvidence(evidence, policy: policy));
       if (clean.isEmpty) return SearchOutcome.noResults(q, c.nameAr);
       cache.put(c.id, q, clean);
       return SearchOutcome.results(q, clean, c.nameAr);
