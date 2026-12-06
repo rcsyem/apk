@@ -45,6 +45,7 @@ void main() {
   test('interface only: no provider is eligible; Brave is listed as deferred',
       () {
     expect(ByokRegistry.eligible, isEmpty);
+    expect(ByokRegistry.available, isFalse);
     expect(
         ByokRegistry.deferred.map((d) => d.nameAr), contains('Brave Search'));
   });

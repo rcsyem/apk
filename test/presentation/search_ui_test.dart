@@ -179,7 +179,72 @@ void main() {
       await tester.scrollUntilVisible(find.byKey(const Key('byokSection')), 200,
           scrollable: find.byType(Scrollable).first);
       expect(find.text(S.byokNoneEligible), findsOneWidget);
+      expect(find.byKey(const Key('byokUnavailableChip')), findsOneWidget);
       expect(find.textContaining('Brave Search'), findsOneWidget);
+      // Nothing suggests a key can be entered, saved or used.
+      final section = find.byKey(const Key('byokSection'));
+      expect(find.descendant(of: section, matching: find.byType(TextField)),
+          findsNothing);
+      expect(find.text(S.byokSave), findsNothing);
+      expect(find.text(S.byokEnable), findsNothing);
+      expect(find.text(S.byokSaved), findsNothing);
+      expect(find.textContaining(S.byokSavedTail), findsNothing);
+    });
+
+    testWidgets('a provider whose review is not approved renders no key controls',
+        (tester) async {
+      for (final review in [
+        ByokReview(
+            reviewedOn: DateTime.utc(2026, 12, 5),
+            termsAllowClientSideKey: false, // e.g. Brave: key must stay server-side
+            supportsMobileApps: true,
+            costAndQuotaDocumented: true,
+            securityReviewed: true),
+        ByokReview(
+            reviewedOn: DateTime.utc(2026, 12, 5),
+            termsAllowClientSideKey: true,
+            supportsMobileApps: false,
+            costAndQuotaDocumented: true,
+            securityReviewed: true),
+        ByokReview(
+            reviewedOn: DateTime.utc(2026, 12, 5),
+            termsAllowClientSideKey: true,
+            supportsMobileApps: true,
+            costAndQuotaDocumented: false,
+            securityReviewed: true),
+        ByokReview(
+            reviewedOn: DateTime.utc(2026, 12, 5),
+            termsAllowClientSideKey: true,
+            supportsMobileApps: true,
+            costAndQuotaDocumented: true,
+            securityReviewed: false),
+      ]) {
+        final provider = ByokProvider(
+          id: 'pending',
+          nameAr: 'مزود قيد المراجعة',
+          termsUrl: Uri.parse('https://example.com/terms'),
+          costNoteAr: 'x',
+          dataSentNoteAr: 'y',
+          createConnector: (_) => FakeConnector(),
+          review: review,
+        );
+        await tester.pumpWidget(MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AppSettings>.value(value: env.settings),
+            Provider<ApiKeyStore>.value(value: MemoryApiKeyStore()),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+                body: SingleChildScrollView(
+                    child:
+                        ByokSection(providers: [provider], deferred: const []))),
+          ),
+        ));
+        await settle(tester);
+        expect(find.byType(TextField), findsNothing);
+        expect(find.text('مزود قيد المراجعة'), findsNothing);
+        expect(find.byKey(const Key('byokUnavailableChip')), findsOneWidget);
+      }
     });
 
     testWidgets(
@@ -195,6 +260,12 @@ void main() {
         costNoteAr: 'التكلفة على حسابك',
         dataSentNoteAr: 'يتلقى كلمات البحث وعنوان IP',
         createConnector: (_) => FakeConnector(),
+        review: ByokReview(
+            reviewedOn: DateTime.utc(2026, 12, 5),
+            termsAllowClientSideKey: true,
+            supportsMobileApps: true,
+            costAndQuotaDocumented: true,
+            securityReviewed: true),
         testConnection: (k) async {
           tested++;
           return k == 'sk_demo_ABCDEFGH9876';

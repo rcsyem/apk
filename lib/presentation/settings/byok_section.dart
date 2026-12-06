@@ -5,10 +5,13 @@ import '../../search/byok/api_key_store.dart';
 import '../../search/byok/byok_provider.dart';
 import '../strings_ar.dart';
 
-/// BYOK settings (spec §8 "واجهة الإعدادات"). In this release the registry of
-/// eligible providers is empty, so the section explains why nothing can be
-/// enabled and lists deferred providers. The per-provider tile is complete
-/// and covered by tests with a fake provider.
+/// BYOK settings (spec §8 "واجهة الإعدادات").
+///
+/// BYOK is future architecture in this release: no provider has passed the
+/// review in [ByokReview], so the section only states that the feature is not
+/// available and why. No key field, save, enable or test control is rendered
+/// for a provider unless its review is approved; passing an unapproved
+/// provider in [providers] still renders nothing for it.
 class ByokSection extends StatelessWidget {
   const ByokSection({
     super.key,
@@ -25,19 +28,37 @@ class ByokSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final approved = ByokRegistry.approvedOnly(providers);
     return Column(
       key: const Key('byokSection'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(S.byokTitle,
-            style: theme.textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.bold)),
+        Row(children: [
+          Expanded(
+            child: Text(S.byokTitle,
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.bold)),
+          ),
+          if (approved.isEmpty)
+            Chip(
+              key: const Key('byokUnavailableChip'),
+              visualDensity: VisualDensity.compact,
+              label: const Text(S.byokUnavailable),
+              backgroundColor: cs.surfaceContainerHighest,
+            ),
+        ]),
         const SizedBox(height: 6),
-        if (providers.isEmpty)
+        if (approved.isEmpty) ...[
           Text(S.byokNoneEligible,
+              key: const Key('byokUnavailableText'),
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: cs.onSurfaceVariant, height: 1.5)),
-        for (final p in providers)
+          const SizedBox(height: 4),
+          Text(S.byokWikipediaNoKey,
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: cs.onSurfaceVariant, height: 1.5)),
+        ],
+        for (final p in approved)
           ByokProviderTile(provider: p, locked: locked),
         for (final d in deferred)
           ListTile(
