@@ -538,7 +538,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  if (c.generating)
+                  // Shown from the moment a message is accepted (also while
+                  // the model loads), so a stop is never silently impossible.
+                  if (c.canStop)
                     IconButton.filledTonal(
                       tooltip: S.stopGeneration,
                       icon: const Icon(Icons.stop),

@@ -84,7 +84,13 @@ class ChatController extends ChangeNotifier {
   String? notice;
 
   bool _generating = false;
-  bool _stopRequested = false;
+
+  /// The request currently being prepared or generated, from the moment
+  /// [send] accepts it until it is finalised. A stop marks this object, so it
+  /// survives every async step before the engine starts, and it can never
+  /// carry over to the next request (each [send] creates a new one).
+  _Request? _active;
+  bool get _stopRequested => _active?.cancelled ?? false;
   bool _sending = false;
   bool _lastFailed = false;
   bool _disposed = false;
@@ -97,6 +103,10 @@ class ChatController extends ChangeNotifier {
   bool get isPaused => _isPaused;
 
   bool get generating => _generating;
+
+  /// A request is in flight (model loading, preparing or generating), so a
+  /// stop has something to act on.
+  bool get canStop => _active != null;
 
   @visibleForTesting
   void setGeneratingForTesting(bool value) {
@@ -226,6 +236,7 @@ class ChatController extends ChangeNotifier {
     }
 
     _sending = true;
+    final req = _active = _Request();
     _lastFailed = false;
     notice = null;
     notifyListeners();
@@ -238,12 +249,14 @@ class ChatController extends ChangeNotifier {
       _lastFailed = true;
       notice = e.messageAr;
       _sending = false;
+      _active = null;
       notifyListeners();
       return;
     } on EngineException catch (e) {
       _lastFailed = true;
       notice = ErrorMessages.engine(e);
       _sending = false;
+      _active = null;
       notifyListeners();
       return;
     } catch (e, st) {
@@ -251,6 +264,7 @@ class ChatController extends ChangeNotifier {
       _lastFailed = true;
       notice = 'تعذّر تحميل النموذج إلى الذاكرة. تأكد من توفر مساحة كافية.';
       _sending = false;
+      _active = null;
       notifyListeners();
       return;
     }
@@ -276,7 +290,6 @@ class ChatController extends ChangeNotifier {
     messages = await _repo.messages(c.id);
 
     _generating = true;
-    _stopRequested = false;
     final finished = Completer<void>();
     _generationDone = finished.future;
     notifyListeners();
@@ -289,6 +302,8 @@ class ChatController extends ChangeNotifier {
     var usedEvidence = const <Evidence>[];
 
     try {
+      // Stopped while the model was loading or the messages were being saved.
+      if (req.cancelled) throw const _StoppedBeforeAnswer();
       final history = messages
           .where((m) => m.id != placeholder.id && m.content.isNotEmpty)
           .map((m) => ChatTurn(m.role == MessageRole.user ? ChatRole.user : ChatRole.assistant,
@@ -305,7 +320,7 @@ class ChatController extends ChangeNotifier {
         outcome = r.outcome;
         sourceBlock = r.block;
       }
-      if (_stopRequested) throw const _StoppedBeforeAnswer();
+      if (req.cancelled) throw const _StoppedBeforeAnswer();
 
       var evidence = outcome?.evidence ?? const <Evidence>[];
       late List<ChatTurn> turns;
@@ -335,8 +350,24 @@ class ChatController extends ChangeNotifier {
       notifyListeners();
       final params = GenerationParams(temperature: _settings.temperature, maxNewTokens: maxNew);
 
+      // Last check, with no await before generate(): a stop that arrived while
+      // the prompt was being prepared (token counting, search) prevents the
+      // generation instead of being dropped by an engine that is not
+      // generating yet.
+      if (req.cancelled) throw const _StoppedBeforeAnswer();
       var lastWrite = DateTime.now();
+      var stopSent = false;
       await for (final piece in _engine.generate(turns, params)) {
+        if (req.cancelled) {
+          // Cancelled after generate() was called: nothing more is shown or
+          // saved, and the stop is (re)sent now that the engine is generating,
+          // in case the first one reached it before it started.
+          if (!stopSent) {
+            stopSent = true;
+            await _engine.stop();
+          }
+          continue;
+        }
         content += piece;
         _replace(placeholder.id, content);
         final now = DateTime.now();
@@ -346,7 +377,7 @@ class ChatController extends ChangeNotifier {
         }
         notifyListeners();
       }
-      status = _stopRequested ? MessageStatus.interrupted : MessageStatus.complete;
+      status = req.cancelled ? MessageStatus.interrupted : MessageStatus.complete;
     } on _StoppedBeforeAnswer {
       status = MessageStatus.interrupted;
     } on ContextTooSmallException {
@@ -392,6 +423,7 @@ class ChatController extends ChangeNotifier {
       notice = failure;
       _generating = false;
       _sending = false;
+      if (identical(_active, req)) _active = null;
       if (!finished.isCompleted) finished.complete();
       notifyListeners();
 
@@ -401,8 +433,11 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  /// Stops the current request at whatever stage it is in: before the model
+  /// is loaded, while the prompt is prepared or searched, or while generating.
+  /// With no request in flight it changes nothing for the next one.
   Future<void> stop() async {
-    _stopRequested = true;
+    _active?.cancelled = true;
     _searchCancel?.cancel();
     await _engine.stop();
   }
@@ -539,6 +574,10 @@ class ChatController extends ChangeNotifier {
       await _models.unload();
     }
   }
+}
+
+class _Request {
+  bool cancelled = false;
 }
 
 class _StoppedBeforeAnswer implements Exception {

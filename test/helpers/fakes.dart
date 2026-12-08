@@ -56,6 +56,16 @@ class FakeEngine implements InferenceEngine {
   /// to complete before yielding anything (lets tests observe "generating").
   Completer<void>? hold;
   List<ChatTurn> lastTurns = const [];
+
+  /// Deterministic sync points for cancellation tests (no timers):
+  /// [onLoad] runs inside loadModel and is awaited; [onCount] inside
+  /// countPromptTokens; [onGenerate] synchronously when generate() is called,
+  /// before the engine has produced or reset anything; [beforePiece] before
+  /// piece i is yielded.
+  Future<void> Function()? onLoad;
+  Future<void> Function()? onCount;
+  void Function()? onGenerate;
+  Future<void> Function(int i)? beforePiece;
   bool _stopFlag = false;
   EngineState _state = EngineState.idle;
   final _ctl = StreamController<EngineState>.broadcast();
@@ -81,6 +91,8 @@ class FakeEngine implements InferenceEngine {
     if (_state != EngineState.idle) throw EngineException(EngineErrorCode.busy);
     _set(EngineState.loading);
     if (loadDelay > Duration.zero) await Future<void>.delayed(loadDelay);
+    final hook = onLoad;
+    if (hook != null) await hook();
     if (failLoadWith != null) {
       _set(EngineState.idle);
       throw failLoadWith!;
@@ -90,11 +102,19 @@ class FakeEngine implements InferenceEngine {
   }
 
   @override
-  Future<int> countPromptTokens(List<ChatTurn> turns) async =>
-      turns.fold<int>(0, (a, t) => a + t.content.length ~/ 4 + 4);
+  Future<int> countPromptTokens(List<ChatTurn> turns) async {
+    final hook = onCount;
+    if (hook != null) await hook();
+    return turns.fold<int>(0, (a, t) => a + t.content.length ~/ 4 + 4);
+  }
 
   @override
-  Stream<String> generate(List<ChatTurn> turns, GenerationParams params) async* {
+  Stream<String> generate(List<ChatTurn> turns, GenerationParams params) {
+    onGenerate?.call();
+    return _generate(turns, params);
+  }
+
+  Stream<String> _generate(List<ChatTurn> turns, GenerationParams params) async* {
     log.add('generate:${turns.length}');
     lastTurns = turns;
     turnsLog.add(turns);
@@ -111,6 +131,8 @@ class FakeEngine implements InferenceEngine {
       for (var i = 0; i < script.length; i++) {
         if (_stopFlag) break;
         if (pieceDelay > Duration.zero) await Future<void>.delayed(pieceDelay);
+        final hook = beforePiece;
+        if (hook != null) await hook(i);
         if (_stopFlag) break;
         yield script[i];
         if (throwAfterFirstPiece && i == 0) throw EngineException(EngineErrorCode.generationFailed);

@@ -137,7 +137,10 @@ void main() {
       env.engine.script = List.generate(100, (i) => 'كلمة$i ');
       env.engine.pieceDelay = const Duration(milliseconds: 5);
       final f = env.chat.send('اكتب نصاً طويلاً');
-      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await _until(() =>
+          env.chat.generating &&
+          env.chat.messages.isNotEmpty &&
+          env.chat.messages.last.content.isNotEmpty);
       await env.chat.stop();
       await f;
 
@@ -208,7 +211,10 @@ void main() {
       env.engine.script = List.generate(100, (i) => 'ك$i ');
       env.engine.pieceDelay = const Duration(milliseconds: 5);
       final f = env.chat.send('اكتب');
-      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await _until(() =>
+          env.chat.generating &&
+          env.chat.messages.isNotEmpty &&
+          env.chat.messages.last.content.isNotEmpty);
       await env.chat.onBackground();
       await f;
       expect(env.engine.log.contains('stop'), isTrue);
@@ -309,10 +315,10 @@ void main() {
       env.engine.script = List.generate(40, (i) => 'أ ');
       env.engine.pieceDelay = const Duration(milliseconds: 15);
       final f = env.chat.send('سؤال');
-      while (!env.chat.generating) {
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await _until(() =>
+          env.chat.generating &&
+          env.chat.messages.isNotEmpty &&
+          env.chat.messages.last.content.isNotEmpty);
       await env.chat.onTrimMemory(80);
       await f;
       expect(env.chat.messages.last.status, MessageStatus.interrupted);
@@ -428,10 +434,10 @@ void main() {
       env.engine.script = List.generate(40, (i) => 'ح ');
       env.engine.pieceDelay = const Duration(milliseconds: 15);
       final f = env.chat.send('سؤال قبل الإغلاق');
-      while (!env.chat.generating) {
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await _until(() =>
+          env.chat.generating &&
+          env.chat.messages.isNotEmpty &&
+          env.chat.messages.last.content.isNotEmpty);
       await env.chat.onLifecycleState(AppLifecycleState.detached);
       await f;
 
@@ -449,10 +455,10 @@ void main() {
       env.engine.script = List.generate(40, (i) => 'ك ');
       env.engine.pieceDelay = const Duration(milliseconds: 15);
       final f = env.chat.send('سؤال تحت ضغط الذاكرة والتوقف');
-      while (!env.chat.generating) {
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await _until(() =>
+          env.chat.generating &&
+          env.chat.messages.isNotEmpty &&
+          env.chat.messages.last.content.isNotEmpty);
       await Future.wait([
         env.chat.onTrimMemory(80),
         env.chat.onLifecycleState(AppLifecycleState.paused),
@@ -467,10 +473,10 @@ void main() {
       env.engine.script = List.generate(50, (i) => 'ن ');
       env.engine.pieceDelay = const Duration(milliseconds: 10);
       final f = env.chat.send('طلب للتكرار');
-      while (!env.chat.generating) {
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await _until(() =>
+          env.chat.generating &&
+          env.chat.messages.isNotEmpty &&
+          env.chat.messages.last.content.isNotEmpty);
       await Future.wait([
         env.chat.stop(),
         env.chat.stop(),
