@@ -140,6 +140,11 @@ class S {
   static const searchKeepLocal = 'إجابة محلية فقط';
   static const sources = 'المصادر';
   static const usedExternalSearch = 'استُخدم بحث خارجي';
+  static const sourceRevision = 'النسخة المستخدمة:';
+  static const sourceAuthors = 'المؤلفون (سجل الصفحة):';
+  static const sourcesModifiedNotice =
+      'إعادة صياغة آلية: صاغ نموذج محلي هذه الإجابة من مقتطفات مختصرة من المصادر أعلاه، '
+      'فهي معدّلة عن الأصل وقد تحتوي أخطاء، وليست نصاً منقولاً من المصدر ولا تمثّل مؤلفيه.';
   static const clearSearchCache = 'مسح نتائج البحث المؤقتة';
   static const searchCacheCleared = 'مُسحت نتائج البحث المؤقتة من الذاكرة';
 

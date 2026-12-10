@@ -150,6 +150,86 @@ void main() {
       expect(find.text('[1] القاهرة'), findsOneWidget);
       expect(find.textContaining('CC BY-SA 4.0'), findsOneWidget);
     });
+
+    testWidgets(
+        'an answer saved in the old format gets the rewrite notice from the card',
+        (tester) async {
+      const m = EvidencePrompt.marker;
+      await tester.runAsync(() async {
+        final c = await env.chatRepo.createConversation(title: 'ت');
+        await env.chatRepo.addMessage(
+            conversationId: c.id, role: MessageRole.user, content: 'سؤال');
+        await env.chatRepo.addMessage(
+            conversationId: c.id,
+            role: MessageRole.assistant,
+            content: 'رد [1].\n\n${m}استُخدم بحث خارجي.\nالمصادر:\n'
+                '[1] أ | https://ar.wikipedia.org/wiki/x\n'
+                'تاريخ الاسترجاع: 2026-12-04 · النصوص من ويكيبيديا العربية متاحة بموجب CC BY-SA 4.0: '
+                'https://creativecommons.org/licenses/by-sa/4.0/deed.ar');
+        await env.chat.open(c);
+      });
+      await tester.pumpWidget(createTestApp(env, const ChatScreen()));
+      await settle(tester);
+      expect(find.byKey(const Key('sourcesCard')), findsOneWidget);
+      expect(find.byKey(const Key('sourcesModifiedNotice')), findsOneWidget);
+      expect(find.text(S.sourcesModifiedNotice), findsOneWidget);
+    });
+
+    testWidgets(
+        'source card shows revision, authors, license URI and rewrite notice',
+        (tester) async {
+      final o = SearchOutcome.results(
+          'القاهرة',
+          [
+            Evidence(
+              sourceId: 'w:1',
+              title: 'القاهرة',
+              url: Uri.parse('https://ar.wikipedia.org/wiki/x'),
+              snippet: 'x',
+              retrievedAt: DateTime.utc(2026, 12, 4),
+              licenseId: 'CC BY-SA 4.0',
+              licenseUrl:
+                  Uri.parse('https://creativecommons.org/licenses/by-sa/4.0/'),
+              sourceType: SourceType.encyclopedia,
+              providerNameAr: 'ويكيبيديا العربية',
+              revisionId: '7',
+              revisionUrl:
+                  Uri.parse('https://ar.wikipedia.org/w/index.php?oldid=7'),
+              historyUrl: Uri.parse(
+                  'https://ar.wikipedia.org/w/index.php?title=x&action=history'),
+            ),
+          ],
+          'ويكيبيديا العربية');
+      await tester.runAsync(() async {
+        final c = await env.chatRepo.createConversation(title: 'ت');
+        await env.chatRepo.addMessage(
+            conversationId: c.id, role: MessageRole.user, content: 'سؤال');
+        await env.chatRepo.addMessage(
+            conversationId: c.id,
+            role: MessageRole.assistant,
+            content: EvidencePrompt.append(
+                'القاهرة عاصمة مصر [1].', EvidencePrompt.resultsBlock(o)));
+        await env.chat.open(c);
+      });
+      await tester.pumpWidget(createTestApp(env, const ChatScreen()));
+      await settle(tester);
+      expect(find.byKey(const Key('sourceRevision1')), findsOneWidget);
+      expect(find.byKey(const Key('sourceAuthors1')), findsOneWidget);
+      expect(find.text('https://ar.wikipedia.org/w/index.php?oldid=7'),
+          findsOneWidget);
+      expect(
+          find.text(
+              'https://ar.wikipedia.org/w/index.php?title=x&action=history'),
+          findsOneWidget);
+      final footer = tester
+          .widget<SelectableText>(find.byKey(const Key('sourcesFooter')))
+          .data!;
+      expect(
+          footer, contains('https://creativecommons.org/licenses/by-sa/4.0/'));
+      expect(footer, contains(EvidencePrompt.modifiedPrefix));
+      // The stored notice is used; the card does not add a second one.
+      expect(find.byKey(const Key('sourcesModifiedNotice')), findsNothing);
+    });
   });
 
   group('Settings: search + BYOK', () {

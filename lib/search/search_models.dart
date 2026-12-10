@@ -29,6 +29,9 @@ class Evidence {
     required this.licenseUrl,
     required this.sourceType,
     required this.providerNameAr,
+    this.revisionId,
+    this.revisionUrl,
+    this.historyUrl,
   });
   final String sourceId;
   final String title;
@@ -40,6 +43,14 @@ class Evidence {
   final Uri licenseUrl;
   final SourceType sourceType;
   final String providerNameAr;
+
+  /// Attribution data (CC BY-SA 4.0 §3(a); Wikimedia Terms of Use §7):
+  /// the exact page revision the snippet came from, a permanent link to it,
+  /// and the page history that lists its authors. Built locally from the
+  /// title and a numeric revision id, never copied from page text.
+  final String? revisionId;
+  final Uri? revisionUrl;
+  final Uri? historyUrl;
 }
 
 /// A search hit before its document (summary) has been fetched.

@@ -135,6 +135,9 @@ class EvidenceGuard {
         licenseUrl: e.licenseUrl,
         sourceType: e.sourceType,
         providerNameAr: e.providerNameAr,
+        revisionId: e.revisionId,
+        revisionUrl: e.revisionUrl,
+        historyUrl: e.historyUrl,
       ));
     }
     return out;

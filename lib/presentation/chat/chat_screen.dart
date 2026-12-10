@@ -780,12 +780,57 @@ class _SourcesCard extends StatelessWidget {
             SelectableText(src.url,
                 textDirection: TextDirection.ltr,
                 style: small?.copyWith(color: cs.primary, decoration: TextDecoration.underline)),
+            if (src.revisionUrl != null)
+              _AttributionLink(
+                  key: Key('sourceRevision${src.index}'),
+                  label: S.sourceRevision,
+                  url: src.revisionUrl!),
+            if (src.historyUrl != null)
+              _AttributionLink(
+                  key: Key('sourceAuthors${src.index}'),
+                  label: S.sourceAuthors,
+                  url: src.historyUrl!),
           ],
           if (block.footer.isNotEmpty) ...[
             const SizedBox(height: 6),
             SelectableText(block.footer,
-                style: small?.copyWith(color: cs.onSurfaceVariant, fontSize: 10)),
+                key: const Key('sourcesFooter'),
+                style: small?.copyWith(color: cs.onSurfaceVariant, fontSize: 11)),
           ],
+          if (block.sources.isNotEmpty && !block.hasModifiedNotice) ...[
+            const SizedBox(height: 4),
+            Text(S.sourcesModifiedNotice,
+                key: const Key('sourcesModifiedNotice'),
+                style: small?.copyWith(color: cs.onSurfaceVariant, fontSize: 11)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One attribution link under a source (revision or author history).
+class _AttributionLink extends StatelessWidget {
+  const _AttributionLink({super.key, required this.label, required this.url});
+  final String label;
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final small = theme.textTheme.labelSmall;
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: small?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          SelectableText(url,
+              textDirection: TextDirection.ltr,
+              style: small?.copyWith(
+                  color: theme.colorScheme.primary,
+                  decoration: TextDecoration.underline)),
         ],
       ),
     );

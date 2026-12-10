@@ -24,9 +24,13 @@ class WikipediaArConnector implements SearchConnector {
   static const userAgent =
       'Basit/0.4.10 (Android; app.localai.assistant; on-device assistant) dart-io';
 
+  /// Wikipedia text is dual-licensed CC BY-SA 4.0 + GFDL (Wikimedia Terms of
+  /// Use §7); reusers may pick either. Basit uses CC BY-SA 4.0. The URL is the
+  /// license's canonical URI, the one Wikipedia's reuse policy names
+  /// (CC BY-SA 4.0 §3(a)(1)(C) needs the license text or its URI).
   static const licenseId = 'CC BY-SA 4.0';
   static final licenseUrl =
-      Uri.parse('https://creativecommons.org/licenses/by-sa/4.0/deed.ar');
+      Uri.parse('https://creativecommons.org/licenses/by-sa/4.0/');
 
   /// Conservative per-snippet character cap (not a token budget; spec §10).
   static const maxSnippetChars = 700;
@@ -45,6 +49,19 @@ class WikipediaArConnector implements SearchConnector {
   /// Canonical article URL built from the title (never taken from page text).
   Uri articleUrl(String title) => Uri.parse(
       '${_origin()}/wiki/${Uri.encodeComponent(title.replaceAll(' ', '_'))}');
+
+  /// Page history: lists every contributor (Terms of Use §7 attribution).
+  Uri historyUrl(String title) => Uri.parse(
+      '${_origin()}/w/index.php?title=${Uri.encodeComponent(title.replaceAll(' ', '_'))}&action=history');
+
+  /// Permanent link to the exact revision the summary came from. Only a
+  /// plain positive decimal id is accepted; anything else gives null.
+  Uri? revisionUrl(String? revision) {
+    if (revision == null || !RegExp(r'^[1-9][0-9]{0,11}$').hasMatch(revision)) {
+      return null;
+    }
+    return Uri.parse('${_origin()}/w/index.php?oldid=$revision');
+  }
 
   Uri summaryUrl(String title) => Uri.parse(
       '${_origin()}/api/rest_v1/page/summary/${Uri.encodeComponent(title.replaceAll(' ', '_'))}');
@@ -115,6 +132,9 @@ class WikipediaArConnector implements SearchConnector {
             ? (json['title'] as String).trim()
             : result.title;
     final ts = json['timestamp'];
+    final rawRev = json['revision'];
+    final rev = rawRev is int ? '$rawRev' : (rawRev is String ? rawRev.trim() : null);
+    final revUrl = revisionUrl(rev);
     return Evidence(
       sourceId: result.sourceId,
       title: title,
@@ -126,6 +146,9 @@ class WikipediaArConnector implements SearchConnector {
       licenseUrl: licenseUrl,
       sourceType: SourceType.encyclopedia,
       providerNameAr: nameAr,
+      revisionId: revUrl == null ? null : rev,
+      revisionUrl: revUrl,
+      historyUrl: historyUrl(title),
     );
   }
 
