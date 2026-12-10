@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -264,15 +265,26 @@ void main() {
     test('حالة generating لا تُظهر إشارة الإيقاف في شاشة المحادثة', () async {
       await env.models.ensureLoaded();
       env.engine.script = List.generate(30, (i) => 'كلمة ');
-      env.engine.pieceDelay = const Duration(milliseconds: 15);
+      // Deterministic sync point instead of a fixed wait: the engine pauses
+      // before piece 3, after three pieces have been streamed, so the checks
+      // below always run mid-generation, however slow the machine is.
+      final reached = Completer<void>();
+      final release = Completer<void>();
+      env.engine.beforePiece = (i) async {
+        if (i == 3) {
+          reached.complete();
+          await release.future;
+        }
+      };
       final f = env.chat.send('سؤال مباشر');
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await reached.future;
 
       expect(env.chat.generating, isTrue);
       expect(env.chat.messages.last.status, MessageStatus.generating);
       expect(
           env.chat.messages.last.status == MessageStatus.interrupted, isFalse);
 
+      release.complete();
       await f;
       expect(env.chat.messages.last.status, MessageStatus.complete);
     });
